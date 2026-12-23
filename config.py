@@ -83,7 +83,10 @@ class Config:
     SQLALCHEMY_DATABASE_URI = configured_database_url()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    PERMANENT_SESSION_LIFETIME = timedelta(hours=8)
+    # Giữ phiên trên chính thiết bị đã đăng nhập; có thể đổi bằng biến môi trường.
+    PERMANENT_SESSION_LIFETIME = timedelta(
+        days=max(1, int(os.getenv("SESSION_LIFETIME_DAYS", "30")))
+    )
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     # Đặt SESSION_COOKIE_SECURE=true khi triển khai qua HTTPS.
