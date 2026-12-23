@@ -5,7 +5,7 @@
   <section class="card scan-card">
     <h2>Quét bằng camera hoặc ảnh</h2>
     <p class="muted">Mã được đọc ngay trong trình duyệt rồi gửi tới máy chủ để xác minh HMAC, thời hạn và quyền lớp.</p>
-    <div class="scan-actions"><button id="start-camera" class="button" type="button">Bật camera</button><button id="choose-qr-image" class="button secondary" type="button">Chọn ảnh QR</button><input id="qr-file" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
+    <div class="scan-actions"><button id="start-camera" class="button" type="button">Bật camera</button><button id="stop-camera" class="button secondary" type="button" disabled>Tắt camera</button><button id="choose-qr-image" class="button secondary" type="button">Chọn ảnh QR</button><input id="qr-file" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
     <video id="camera" hidden muted playsinline></video><p id="scan-notice" class="muted" aria-live="polite"></p>
     <details><summary>Nhập dữ liệu QR thủ công</summary><p class="muted">Dùng khi trình duyệt không hỗ trợ quét QR.</p><textarea id="qr-text" rows="4" spellcheck="false" placeholder='{"data": ..., "hmac": ...}'></textarea><button id="submit-text" class="button secondary" type="button">Gửi dữ liệu</button></details>
     <form id="attendance-form" method="post" action="{{ url_for('check_attendance') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="qr" id="qr-payload"></form>

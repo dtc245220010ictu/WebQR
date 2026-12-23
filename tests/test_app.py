@@ -264,6 +264,9 @@ class AttendanceAppTests(unittest.TestCase):
         self.login("svtest", "student-password")
         for path in ("/dashboard", "/scan", "/history"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
+        scan_page = self.client.get("/scan").get_data(as_text=True)
+        self.assertIn('id="start-camera"', scan_page)
+        self.assertIn('id="stop-camera"', scan_page)
 
     def test_starting_session_snapshots_current_roster(self):
         self.login("gvtest", "teacher-password")

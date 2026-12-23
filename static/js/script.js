@@ -2,6 +2,7 @@
   const startButton = document.querySelector("#start-camera");
   if (!startButton) return;
 
+  const stopButton = document.querySelector("#stop-camera");
   const chooseImageButton = document.querySelector("#choose-qr-image");
   const fileInput = document.querySelector("#qr-file");
   const video = document.querySelector("#camera");
@@ -13,7 +14,8 @@
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", { willReadFrequently: true });
   let stream = null;
-  let stopped = false;
+  let stopped = true;
+  let cameraRequestId = 0;
 
   let detector = null;
   if ("BarcodeDetector" in window) {
@@ -30,10 +32,13 @@
 
   function stopCamera() {
     stopped = true;
+    cameraRequestId += 1;
     if (stream) stream.getTracks().forEach(track => track.stop());
     stream = null;
     video.srcObject = null;
     video.hidden = true;
+    startButton.disabled = false;
+    if (stopButton) stopButton.disabled = true;
   }
 
   function submit(value) {
@@ -122,6 +127,12 @@
 
   chooseImageButton?.addEventListener("click", () => fileInput.click());
 
+  stopButton?.addEventListener("click", () => {
+    if (!stream && stopped) return;
+    stopCamera();
+    setNotice("Đã tắt camera.");
+  });
+
   fileInput.addEventListener("change", async event => {
     stopCamera();
     const file = event.target.files[0];
@@ -158,11 +169,20 @@
 
     stopCamera();
     stopped = false;
+    startButton.disabled = true;
+    const requestId = ++cameraRequestId;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
+      const openedStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
+      if (stopped || requestId !== cameraRequestId) {
+        openedStream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream = openedStream;
       video.srcObject = stream;
       video.hidden = false;
       await video.play();
+      if (stopped || requestId !== cameraRequestId) return;
+      if (stopButton) stopButton.disabled = false;
       setNotice("Đưa mã QR vào khung hình…");
       const scanFrame = async () => {
         if (stopped || !stream) return;
@@ -171,7 +191,10 @@
       };
       scanFrame();
     } catch (_) {
-      setNotice("Không mở được camera. Kiểm tra quyền camera hoặc chọn ảnh QR.");
+      if (requestId === cameraRequestId) {
+        stopCamera();
+        setNotice("Không mở được camera. Kiểm tra quyền camera hoặc chọn ảnh QR.");
+      }
     }
   });
 
