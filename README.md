@@ -49,3 +49,18 @@ Các kiểm thử sử dụng cơ sở dữ liệu SQLite trong bộ nhớ và k
 - Khi đưa ứng dụng qua HTTPS, đặt `SESSION_COOKIE_SECURE=true` trong môi trường.
 - Đây là ứng dụng minh họa cục bộ. HMAC đảm bảo tính toàn vẹn/xác thực dữ liệu QR nhưng **không ngăn một QR hợp lệ còn hạn bị chuyển tiếp**. Không công khai dịch vụ trên Internet khi chưa bổ sung HTTPS, quản trị tài khoản, giới hạn truy cập và cơ chế chống gian lận phù hợp.
 - Website không thể cấm chụp màn hình, quay màn hình hoặc chụp bằng thiết bị khác. QR động chỉ làm ảnh chụp cũ hết hiệu lực nhanh; không thể ngăn một người có mặt phát trực tiếp QR cho người vắng.
+
+## Triển khai Vercel + Neon PostgreSQL
+
+Không triển khai SQLite lên Vercel: dữ liệu tệp cục bộ của serverless function không bền vững. Dùng Neon PostgreSQL (hoặc Supabase PostgreSQL) và thực hiện như sau:
+
+1. Trên Vercel Marketplace, tạo Neon Postgres và liên kết nó với project Vercel.
+2. Trong **Project Settings → Environment Variables**, thêm cho Production và Preview:
+   - `DATABASE_URL`: chuỗi kết nối Neon do integration tạo.
+   - `SECRET_KEY`: chuỗi ngẫu nhiên riêng.
+   - `HMAC_SECRET_KEY`: 64 ký tự hex (32 byte) riêng.
+   - `SESSION_COOKIE_SECURE=true`.
+3. Import GitHub repository vào Vercel. Vercel tự nhận `app.py` là Flask entrypoint và cài dependencies từ `requirements.txt`; không cần chạy `python app.py` trên Vercel.
+4. Schema được tự tạo ở request đầu tiên. Nếu muốn khởi tạo chủ động, chạy `python init_db.py` trong môi trường đã có ba biến ở trên. Với database trống, chạy `python init_db.py --seed-demo` một lần từ máy cục bộ để tạo tài khoản `gv01`, `sv01`, `sv02`; lưu mật khẩu mà Terminal in ra.
+
+Vercel dùng Python 3.12 theo tệp `.python-version`. Không đưa `.env`, `.env.local` hay URL database vào Git.

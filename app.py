@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 from datetime import timedelta
+from threading import Lock
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
@@ -28,6 +29,24 @@ login_manager.login_view = "login"
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
 QR_DYNAMIC_TTL_SECONDS = 15
+schema_lock = Lock()
+schema_initialized = False
+
+
+def ensure_database_schema() -> None:
+    """Khởi tạo bảng một lần cho mỗi instance, kể cả Vercel Function."""
+    global schema_initialized
+    if schema_initialized or not app.config["AUTO_CREATE_SCHEMA"]:
+        return
+    with schema_lock:
+        if not schema_initialized:
+            db.create_all()
+            schema_initialized = True
+
+
+@app.before_request
+def initialize_schema_before_request():
+    ensure_database_schema()
 
 
 @login_manager.user_loader
@@ -123,7 +142,7 @@ def refresh_qr_data(attendance_session: AttendanceSession):
 
 def initialize_demo_data() -> str | None:
     """Tạo các tài khoản demo duy nhất ở lần khởi chạy đầu tiên."""
-    db.create_all()
+    ensure_database_schema()
     if User.query.first():
         return None
 
@@ -469,10 +488,11 @@ def check_attendance():
         return notify("QR sai định dạng hoặc HMAC không hợp lệ.", "error", "scan")
 
     try:
-        # SQLite chỉ có một writer: khóa ghi giúp hai yêu cầu đồng thời không
-        # cùng vượt qua kiểm tra trùng trước khi một bản ghi được lưu.
+        # SQLite chỉ có một writer; PostgreSQL dùng transaction mặc định và
+        # ràng buộc unique trong AttendanceRecord để chặn bản ghi trùng.
         db.session.rollback()
-        db.session.execute(text("BEGIN IMMEDIATE"))
+        if db.engine.dialect.name == "sqlite":
+            db.session.execute(text("BEGIN IMMEDIATE"))
         attendance_session = db.session.get(AttendanceSession, qr_data["data"]["session_id"])
         expected_qr_data = current_qr_data(attendance_session) if attendance_session else None
         if expected_qr_data is None and attendance_session and attendance_session.qr_policy and attendance_session.qr_policy.qr_mode == "dynamic":

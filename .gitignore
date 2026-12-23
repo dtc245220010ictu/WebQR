@@ -5,6 +5,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .env
+.env.local
+.vercel/
 instance/
 *.db
 *.sqlite
