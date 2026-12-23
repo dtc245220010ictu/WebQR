@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1976d2">
+  <title>{% block title %}Điểm danh QR{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('index') }}" aria-label="Trang chủ">
+      <span class="brand-mark" aria-hidden="true">✓</span>
+      <span>Điểm danh <b>QR</b></span>
+    </a>
+    {% if current_user.is_authenticated %}
+      <nav aria-label="Điều hướng chính">
+        <a class="{{ 'is-active' if request.endpoint == 'dashboard' else '' }}" href="{{ url_for('dashboard') }}">Tổng quan</a>
+        {% if current_user.role == 'teacher' %}
+          <a class="{{ 'is-active' if request.endpoint in ['classes', 'class_detail', 'students', 'sessions'] else '' }}" href="{{ url_for('classes') }}">Lớp học</a>
+        {% else %}
+          <a class="{{ 'is-active' if request.endpoint == 'scan' else '' }}" href="{{ url_for('scan') }}">Quét QR</a>
+          <a class="{{ 'is-active' if request.endpoint == 'history' else '' }}" href="{{ url_for('history') }}">Lịch sử</a>
+        {% endif %}
+      </nav>
+      <div class="account">
+        <span class="avatar" aria-hidden="true">{{ current_user.full_name[0]|upper }}</span>
+        <span class="account-name">{{ current_user.full_name }}</span>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="logout-button" type="submit">Đăng xuất</button>
+        </form>
+      </div>
+    {% endif %}
+  </header>
+
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}" role="status">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">Hệ thống điểm danh QR · Xác thực HMAC-SHA256</footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

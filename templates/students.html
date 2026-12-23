@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}{{ classroom.class_code }} · Điểm danh QR{% endblock %}
+{% block content %}
+  <p><a class="back-link" href="{{ url_for('classes') }}">← Danh sách lớp</a></p>
+  <div class="page-heading"><div><p class="eyebrow">{{ classroom.class_code }}</p><h1>{{ classroom.class_name }}</h1></div>
+    <a class="button" href="{{ url_for('sessions', class_id=classroom.id) }}">Tạo phiên QR</a>
+  </div>
+  <div class="two-columns">
+    <section class="card"><h2>Thao tác nhanh</h2>
+      <p><a class="button secondary" href="{{ url_for('students', class_id=classroom.id) }}">Quản lý sinh viên ({{ classroom.members|length }})</a></p>
+      <p><a class="button secondary" href="{{ url_for('sessions', class_id=classroom.id) }}">Lịch sử phiên ({{ sessions|length }})</a></p>
+    </section>
+    <section class="card"><h2>Đổi tên lớp</h2>
+      <form method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Tên lớp<input name="class_name" value="{{ classroom.class_name }}" required maxlength="100"></label>
+        <button class="button secondary" type="submit">Lưu tên lớp</button>
+      </form>
+      {% if not classroom.members and not classroom.sessions %}
+        <form method="post" action="{{ url_for('delete_class', class_id=classroom.id) }}" class="delete-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button danger" type="submit">Xóa lớp trống</button>
+        </form>
+      {% endif %}
+    </section>
+  </div>
+  <section class="card"><h2>Phiên gần đây</h2>
+    {% for item in sessions[:5] %}
+      <p><a href="{{ url_for('session_detail', session_id=item.id) }}"><strong>{{ item.created_at|vn_datetime }}</strong> · {{ 'Đang mở' if item.is_valid() else ('Đã đóng' if item.status == 'closed' else 'Đã hết hạn') }} · {{ item.records|length }} có mặt</a></p>
+    {% else %}<p class="muted">Chưa có phiên nào.</p>{% endfor %}
+  </section>
+{% endblock %}

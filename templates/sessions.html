@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Phiên điểm danh · {{ classroom.class_code }}{% endblock %}
+{% block content %}
+  <p><a class="back-link" href="{{ url_for('class_detail', class_id=classroom.id) }}">← {{ classroom.class_name }}</a></p>
+  <div class="page-heading"><div><p class="eyebrow">{{ classroom.class_code }}</p><h1>Phiên điểm danh</h1></div></div>
+  <section class="card">
+    <h2>Tạo phiên QR</h2><p class="muted">QR được ký HMAC-SHA256 và chỉ hợp lệ trong thời gian đã chọn.</p>
+    <form method="post" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Thời hạn (phút)<input name="minutes" type="number" min="1" max="180" value="5" required></label>
+      <fieldset class="qr-mode-picker">
+        <legend>Chế độ hiển thị QR</legend>
+        <label class="mode-option">
+          <input name="qr_mode" type="radio" value="share" checked>
+          <span><b>QR chia sẻ</b><small>Giữ nguyên đến hết phiên; phù hợp khi giảng viên muốn gửi ảnh QR.</small></span>
+        </label>
+        <label class="mode-option">
+          <input name="qr_mode" type="radio" value="dynamic">
+          <span><b>QR động · hạn chế chia sẻ</b><small>Tự đổi sau 15 giây; ảnh chụp cũ sẽ không dùng được.</small></span>
+        </label>
+      </fieldset>
+      <button class="button" type="submit">Tạo mã QR</button>
+    </form>
+    <p class="muted security-note">Lưu ý: website không thể chặn chụp màn hình hoặc phát trực tiếp bằng thiết bị khác. QR động chỉ hạn chế việc chia sẻ ảnh chụp mã.</p>
+  </section>
+  <section class="card table-wrap"><h2>Lịch sử phiên</h2>
+    <table><thead><tr><th>Khởi tạo</th><th>Trạng thái</th><th>Có mặt</th><th></th></tr></thead><tbody>
+      {% for item in sessions %}<tr><td>{{ item.created_at|vn_datetime }}</td><td>{{ 'Đang mở' if item.is_valid() else ('Đã đóng' if item.status == 'closed' else 'Đã hết hạn') }}</td><td>{{ item.records|length }}</td><td><a href="{{ url_for('session_detail', session_id=item.id) }}">Xem</a></td></tr>
+      {% else %}<tr><td colspan="4" class="muted">Chưa có phiên nào.</td></tr>{% endfor %}
+    </tbody></table>
+  </section>
+{% endblock %}

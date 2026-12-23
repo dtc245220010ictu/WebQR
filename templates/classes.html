@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}Lớp học · Điểm danh QR{% endblock %}
+{% block content %}
+  <div class="page-heading"><div><p class="eyebrow">QUẢN LÝ</p><h1>Lớp học</h1></div></div>
+  <section class="card">
+    <h2>Tạo lớp mới</h2>
+    <form method="post" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Mã lớp<input name="class_code" required maxlength="30" placeholder="VD: CNTT1"></label>
+      <label>Tên lớp<input name="class_name" required maxlength="100" placeholder="VD: Mật mã học"></label>
+      <button class="button" type="submit">Tạo lớp</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Danh sách lớp</h2>
+    {% if classes %}
+      <div class="card-grid">
+        {% for classroom in classes %}
+          <a class="summary-card" href="{{ url_for('class_detail', class_id=classroom.id) }}">
+            <span class="eyebrow">{{ classroom.class_code }}</span><strong>{{ classroom.class_name }}</strong>
+            <span>{{ classroom.members|length }} sinh viên · {{ classroom.sessions|length }} phiên</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}<p class="muted">Chưa có lớp học.</p>{% endif %}
+  </section>
+{% endblock %}

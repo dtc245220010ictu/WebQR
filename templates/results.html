@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block title %}Kết quả điểm danh{% endblock %}
+{% block content %}
+  <p><a class="back-link" href="{{ url_for('session_detail', session_id=attendance_session.id) }}">← Phiên điểm danh</a></p>
+  <div class="page-heading"><div><p class="eyebrow">{{ attendance_session.classroom.class_code }}</p><h1>Kết quả điểm danh</h1></div><a class="button" href="{{ url_for('export_results', session_id=attendance_session.id) }}">Xuất Excel</a></div>
+  <section class="card table-wrap"><table><thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Trạng thái</th><th>Thời gian (UTC+7)</th></tr></thead><tbody>
+    {% for row in rows %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.status }}</td><td>{{ row.record.check_in_time|vn_datetime if row.record else '—' }}</td></tr>{% endfor %}
+  </tbody></table></section>
+{% endblock %}

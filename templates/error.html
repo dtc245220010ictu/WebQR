@@ -1,0 +1,3 @@
+{% extends 'base.html' %}
+{% block title %}Lỗi {{ code }} · Điểm danh QR{% endblock %}
+{% block content %}<section class="auth-card card"><p class="eyebrow">LỖI {{ code }}</p><h1>Không thể tiếp tục</h1><p>{{ message }}</p><a class="button" href="{{ url_for('index') }}">Quay lại trang chính</a></section>{% endblock %}

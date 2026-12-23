@@ -1,0 +1,532 @@
+"""Ứng dụng điểm danh QR có xác thực HMAC-SHA256."""
+
+import io
+import json
+import re
+import secrets
+from datetime import timedelta
+
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask_login import LoginManager, current_user, login_required, login_user, logout_user
+from flask_wtf import CSRFProtect
+from openpyxl import Workbook
+from sqlalchemy import or_, text
+from sqlalchemy.exc import IntegrityError
+
+from config import Config
+from hmac_service import create_qr_data, generate_qr_image, verify_qr_data
+from models import AttendanceRecord, AttendanceSession, ClassStudent, Classroom, SessionQrPolicy, SessionStudent, User, db, utc_now
+
+
+app = Flask(__name__)
+app.config.from_object(Config)
+csrf = CSRFProtect(app)
+db.init_app(app)
+
+login_manager = LoginManager(app)
+login_manager.login_view = "login"
+
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
+QR_DYNAMIC_TTL_SECONDS = 15
+
+
+@login_manager.user_loader
+def load_user(user_id: str):
+    return db.session.get(User, int(user_id))
+
+
+@app.template_filter("vn_datetime")
+def format_vietnam_time(value):
+    if value is None:
+        return ""
+    return (value + timedelta(hours=7)).strftime("%d/%m/%Y %H:%M:%S")
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if current_user.is_authenticated:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.errorhandler(403)
+def forbidden(_error):
+    return render_template("error.html", code=403, message="Bạn không có quyền truy cập nội dung này."), 403
+
+
+@app.errorhandler(404)
+def not_found(_error):
+    return render_template("error.html", code=404, message="Không tìm thấy nội dung yêu cầu."), 404
+
+
+@app.errorhandler(413)
+def request_too_large(_error):
+    flash("Dữ liệu gửi lên quá lớn.", "error")
+    return redirect(request.referrer or url_for("dashboard"))
+
+
+def notify(message: str, category: str = "success", endpoint: str = "dashboard", **values):
+    flash(message, category)
+    return redirect(url_for(endpoint, **values))
+
+
+def require_teacher() -> None:
+    if current_user.role != "teacher":
+        abort(403)
+
+
+def owned_class(class_id: int) -> Classroom:
+    require_teacher()
+    return Classroom.query.filter_by(id=class_id, teacher_id=current_user.id).first_or_404()
+
+
+def create_user(username: str, full_name: str, password: str, role: str = "student") -> User:
+    user = User(
+        username=username,
+        full_name=full_name,
+        student_code=username if role == "student" else None,
+        role=role,
+    )
+    user.set_password(password)
+    db.session.add(user)
+    db.session.flush()
+    return user
+
+
+def current_qr_data(attendance_session: AttendanceSession):
+    """Trả về QR đang hợp lệ; QR động hết lượt sẽ không được chấp nhận."""
+    policy = attendance_session.qr_policy
+    if policy is None or policy.qr_mode == "share":
+        return create_qr_data(attendance_session)
+    if not policy.qr_nonce or not policy.nonce_expires_at or utc_now() >= policy.nonce_expires_at:
+        return None
+    return create_qr_data(
+        attendance_session,
+        nonce=policy.qr_nonce,
+        nonce_expires_at=policy.nonce_expires_at.isoformat() + "Z",
+    )
+
+
+def refresh_qr_data(attendance_session: AttendanceSession):
+    """Làm mới QR động khi đã hết 15 giây; QR chia sẻ không bị thay đổi."""
+    policy = attendance_session.qr_policy
+    if policy is not None and policy.qr_mode == "dynamic":
+        if not policy.nonce_expires_at or utc_now() >= policy.nonce_expires_at:
+            policy.qr_nonce = secrets.token_urlsafe(18)
+            policy.nonce_expires_at = utc_now() + timedelta(seconds=QR_DYNAMIC_TTL_SECONDS)
+            db.session.commit()
+    return current_qr_data(attendance_session)
+
+
+def initialize_demo_data() -> str | None:
+    """Tạo các tài khoản demo duy nhất ở lần khởi chạy đầu tiên."""
+    db.create_all()
+    if User.query.first():
+        return None
+
+    password = secrets.token_urlsafe(10)
+    teacher = create_user("gv01", "Giảng viên demo", password, "teacher")
+    classroom = Classroom(class_code="CNTT1", class_name="Mật mã học", teacher_id=teacher.id)
+    db.session.add(classroom)
+    for code, name in (("sv01", "Trần Thanh Hà"), ("sv02", "Lê Minh Quân")):
+        student = create_user(code, name, password)
+        db.session.add(ClassStudent(classroom=classroom, student=student))
+    db.session.commit()
+    return password
+
+
+@app.route("/")
+def index():
+    if current_user.is_authenticated:
+        return redirect(url_for("dashboard"))
+    return redirect(url_for("login"))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if current_user.is_authenticated:
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = User.query.filter_by(username=username).first()
+        if user is None or not user.check_password(password):
+            flash("Sai tên đăng nhập hoặc mật khẩu.", "error")
+            return render_template("login.html"), 401
+        session.clear()
+        login_user(user)
+        session.permanent = True
+        return redirect(url_for("dashboard"))
+    return render_template("login.html")
+
+
+@app.post("/logout")
+@login_required
+def logout():
+    logout_user()
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.get("/dashboard")
+@login_required
+def dashboard():
+    if current_user.role == "teacher":
+        classes = (
+            Classroom.query.filter_by(teacher_id=current_user.id)
+            .order_by(Classroom.created_at.desc())
+            .all()
+        )
+        return render_template("dashboard.html", classes=classes)
+
+    memberships = (
+        ClassStudent.query.filter_by(student_id=current_user.id)
+        .join(Classroom)
+        .order_by(Classroom.class_code)
+        .all()
+    )
+    records = (
+        AttendanceRecord.query.filter_by(student_id=current_user.id)
+        .order_by(AttendanceRecord.check_in_time.desc())
+        .limit(10)
+        .all()
+    )
+    return render_template("dashboard.html", memberships=memberships, records=records)
+
+
+@app.route("/classes", methods=["GET", "POST"])
+@login_required
+def classes():
+    require_teacher()
+    if request.method == "POST":
+        class_code = request.form.get("class_code", "").strip().upper()
+        class_name = request.form.get("class_name", "").strip()
+        if not class_code or not class_name or len(class_code) > 30 or len(class_name) > 100:
+            return notify("Mã lớp hoặc tên lớp không hợp lệ.", "error", "classes")
+        db.session.add(Classroom(class_code=class_code, class_name=class_name, teacher_id=current_user.id))
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return notify("Mã lớp đã tồn tại.", "error", "classes")
+        return notify("Đã tạo lớp học.", endpoint="classes")
+
+    class_list = (
+        Classroom.query.filter_by(teacher_id=current_user.id)
+        .order_by(Classroom.created_at.desc())
+        .all()
+    )
+    return render_template("classes.html", classes=class_list)
+
+
+@app.route("/classes/<int:class_id>", methods=["GET", "POST"])
+@login_required
+def class_detail(class_id: int):
+    classroom = owned_class(class_id)
+    if request.method == "POST":
+        class_name = request.form.get("class_name", "").strip()
+        if not class_name or len(class_name) > 100:
+            return notify("Tên lớp không hợp lệ.", "error", "class_detail", class_id=class_id)
+        classroom.class_name = class_name
+        db.session.commit()
+        return notify("Đã cập nhật tên lớp.", endpoint="class_detail", class_id=class_id)
+    sessions = sorted(classroom.sessions, key=lambda item: item.created_at, reverse=True)
+    return render_template("students.html", classroom=classroom, sessions=sessions)
+
+
+@app.post("/classes/<int:class_id>/delete")
+@login_required
+def delete_class(class_id: int):
+    classroom = owned_class(class_id)
+    if classroom.members or classroom.sessions:
+        return notify("Chỉ xóa được lớp trống chưa có phiên điểm danh.", "error", "class_detail", class_id=class_id)
+    db.session.delete(classroom)
+    db.session.commit()
+    return notify("Đã xóa lớp học.", endpoint="classes")
+
+
+@app.route("/classes/<int:class_id>/students", methods=["GET", "POST"])
+@login_required
+def students(class_id: int):
+    classroom = owned_class(class_id)
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        full_name = request.form.get("full_name", "").strip()
+        password = request.form.get("password", "")
+        if not USERNAME_PATTERN.fullmatch(username):
+            return notify("Tài khoản sinh viên dài 3–30 ký tự, chỉ gồm chữ, số, ., _ hoặc -.", "error", "students", class_id=class_id)
+
+        student = User.query.filter(
+            or_(User.username == username, User.student_code == username), User.role == "student"
+        ).first()
+        if student is None:
+            if not full_name or len(full_name) > 100 or len(password) < 8:
+                return notify("Tài khoản mới cần họ tên và mật khẩu từ 8 ký tự.", "error", "students", class_id=class_id)
+            student = create_user(username, full_name, password)
+
+        if ClassStudent.query.filter_by(class_id=classroom.id, student_id=student.id).first():
+            db.session.rollback()
+            return notify("Sinh viên đã thuộc lớp này.", "error", "students", class_id=class_id)
+        db.session.add(ClassStudent(classroom=classroom, student=student))
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return notify("Không thể thêm sinh viên. Kiểm tra lại dữ liệu.", "error", "students", class_id=class_id)
+        return notify("Đã thêm sinh viên vào lớp.", endpoint="students", class_id=class_id)
+
+    memberships = sorted(classroom.members, key=lambda item: item.student.student_code or "")
+    return render_template("student.html", classroom=classroom, memberships=memberships)
+
+
+@app.post("/classes/<int:class_id>/students/<int:membership_id>/remove")
+@login_required
+def remove_student(class_id: int, membership_id: int):
+    classroom = owned_class(class_id)
+    if classroom.sessions:
+        return notify("Không thể gỡ sinh viên sau khi lớp đã có phiên; điều này bảo toàn lịch sử.", "error", "students", class_id=class_id)
+    membership = ClassStudent.query.filter_by(id=membership_id, class_id=classroom.id).first_or_404()
+    db.session.delete(membership)
+    db.session.commit()
+    return notify("Đã gỡ sinh viên khỏi lớp.", endpoint="students", class_id=class_id)
+
+
+@app.route("/classes/<int:class_id>/sessions", methods=["GET", "POST"])
+@login_required
+def sessions(class_id: int):
+    classroom = owned_class(class_id)
+    if request.method == "POST":
+        minutes = request.form.get("minutes", type=int)
+        qr_mode = request.form.get("qr_mode", "share")
+        if minutes is None or not 1 <= minutes <= 180:
+            return notify("Thời hạn phải từ 1 đến 180 phút.", "error", "sessions", class_id=class_id)
+        if qr_mode not in {"share", "dynamic"}:
+            return notify("Chế độ QR không hợp lệ.", "error", "sessions", class_id=class_id)
+        if not classroom.members:
+            return notify("Hãy thêm ít nhất một sinh viên trước khi tạo phiên.", "error", "students", class_id=class_id)
+        attendance_session = AttendanceSession(
+            classroom=classroom,
+            expires_at=utc_now() + timedelta(minutes=minutes),
+        )
+        db.session.add(attendance_session)
+        db.session.flush()
+        policy = SessionQrPolicy(session_id=attendance_session.id, qr_mode=qr_mode)
+        if qr_mode == "dynamic":
+            policy.qr_nonce = secrets.token_urlsafe(18)
+            policy.nonce_expires_at = utc_now() + timedelta(seconds=QR_DYNAMIC_TTL_SECONDS)
+        db.session.add(policy)
+        for membership in classroom.members:
+            db.session.add(
+                SessionStudent(
+                    session_id=attendance_session.id,
+                    student_id=membership.student_id,
+                    student_code=membership.student.student_code,
+                    full_name=membership.student.full_name,
+                )
+            )
+        db.session.commit()
+        return redirect(url_for("session_detail", session_id=attendance_session.id))
+
+    session_list = sorted(classroom.sessions, key=lambda item: item.created_at, reverse=True)
+    return render_template("sessions.html", classroom=classroom, sessions=session_list)
+
+
+def owned_session(session_id: str) -> AttendanceSession:
+    require_teacher()
+    attendance_session = db.get_or_404(AttendanceSession, session_id)
+    if attendance_session.classroom.teacher_id != current_user.id:
+        abort(403)
+    return attendance_session
+
+
+def attendance_rows(attendance_session: AttendanceSession):
+    checked_in = {record.student_id: record for record in attendance_session.records}
+    rows = []
+    for roster_item in sorted(attendance_session.roster, key=lambda item: item.student_code):
+        record = checked_in.get(roster_item.student_id)
+        rows.append(
+            {
+                "code": roster_item.student_code,
+                "name": roster_item.full_name,
+                "record": record,
+                "status": "Có mặt" if record else ("Chưa điểm danh" if attendance_session.is_valid() else "Vắng"),
+            }
+        )
+    return rows
+
+
+@app.get("/sessions/<session_id>")
+@login_required
+def session_detail(session_id: str):
+    attendance_session = owned_session(session_id)
+    qr_data = refresh_qr_data(attendance_session) if attendance_session.is_valid() else None
+    qr_image = generate_qr_image(qr_data) if qr_data else None
+    return render_template(
+        "qr.html",
+        attendance_session=attendance_session,
+        qr_image=qr_image,
+        qr_is_dynamic=bool(
+            attendance_session.qr_policy and attendance_session.qr_policy.qr_mode == "dynamic"
+        ),
+        rows=attendance_rows(attendance_session),
+    )
+
+
+@app.get("/sessions/<session_id>/qr-image")
+@login_required
+def refresh_session_qr_image(session_id: str):
+    """Cấp ảnh QR mới cho màn hình giảng viên khi chọn QR động."""
+    attendance_session = owned_session(session_id)
+    if not attendance_session.is_valid():
+        return jsonify({"error": "Phiên đã kết thúc."}), 410
+    qr_data = refresh_qr_data(attendance_session)
+    if qr_data is None:
+        return jsonify({"error": "QR không còn hợp lệ."}), 410
+    policy = attendance_session.qr_policy
+    valid_until = (
+        policy.nonce_expires_at.isoformat() + "Z"
+        if policy and policy.qr_mode == "dynamic"
+        else attendance_session.expires_at.isoformat() + "Z"
+    )
+    return jsonify({"image": generate_qr_image(qr_data), "valid_until": valid_until})
+
+
+@app.post("/sessions/<session_id>/close")
+@login_required
+def close_session(session_id: str):
+    attendance_session = owned_session(session_id)
+    if attendance_session.status == "closed":
+        return notify("Phiên đã được đóng trước đó.", "info", "session_detail", session_id=session_id)
+    attendance_session.status = "closed"
+    db.session.commit()
+    return notify("Đã đóng phiên điểm danh.", endpoint="session_detail", session_id=session_id)
+
+
+@app.get("/sessions/<session_id>/results")
+@login_required
+def results(session_id: str):
+    attendance_session = owned_session(session_id)
+    return render_template("results.html", attendance_session=attendance_session, rows=attendance_rows(attendance_session))
+
+
+@app.get("/sessions/<session_id>/export")
+@login_required
+def export_results(session_id: str):
+    attendance_session = owned_session(session_id)
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Điểm danh"
+    worksheet.append(["Lớp", attendance_session.classroom.class_code, "Phiên", attendance_session.id])
+    worksheet.append(["Mã sinh viên", "Họ và tên", "Trạng thái", "Thời gian điểm danh (UTC+7)"])
+    for row in attendance_rows(attendance_session):
+        worksheet.append(
+            [
+                row["code"],
+                row["name"],
+                row["status"],
+                format_vietnam_time(row["record"].check_in_time) if row["record"] else "",
+            ]
+        )
+    for column, width in {"A": 20, "B": 30, "C": 18, "D": 28}.items():
+        worksheet.column_dimensions[column].width = width
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=f"diem-danh-{attendance_session.classroom.class_code}-{attendance_session.id[:8]}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.get("/scan")
+@login_required
+def scan():
+    if current_user.role != "student":
+        abort(403)
+    return render_template("scan.html")
+
+
+@app.post("/attendance/check")
+@login_required
+def check_attendance():
+    if current_user.role != "student":
+        abort(403)
+
+    raw_payload = request.form.get("qr", "")
+    if not raw_payload or len(raw_payload) > 8192:
+        return notify("Dữ liệu QR không hợp lệ.", "error", "scan")
+    try:
+        qr_data = json.loads(raw_payload)
+    except (TypeError, ValueError, RecursionError):
+        return notify("QR không phải dữ liệu JSON hợp lệ.", "error", "scan")
+    if not verify_qr_data(qr_data):
+        return notify("QR sai định dạng hoặc HMAC không hợp lệ.", "error", "scan")
+
+    try:
+        # SQLite chỉ có một writer: khóa ghi giúp hai yêu cầu đồng thời không
+        # cùng vượt qua kiểm tra trùng trước khi một bản ghi được lưu.
+        db.session.rollback()
+        db.session.execute(text("BEGIN IMMEDIATE"))
+        attendance_session = db.session.get(AttendanceSession, qr_data["data"]["session_id"])
+        expected_qr_data = current_qr_data(attendance_session) if attendance_session else None
+        if expected_qr_data is None and attendance_session and attendance_session.qr_policy and attendance_session.qr_policy.qr_mode == "dynamic":
+            db.session.rollback()
+            return notify("QR động đã được làm mới. Hãy quét lại mã đang hiển thị.", "error", "scan")
+        if attendance_session is None or qr_data != expected_qr_data:
+            db.session.rollback()
+            return notify("Thông tin QR không khớp với phiên trên máy chủ.", "error", "scan")
+        if attendance_session.status != "open":
+            db.session.rollback()
+            return notify("Phiên điểm danh đã đóng.", "error", "scan")
+        if not attendance_session.is_valid():
+            db.session.rollback()
+            return notify("QR đã hết hạn.", "error", "scan")
+        roster_item = SessionStudent.query.filter_by(
+            session_id=attendance_session.id, student_id=current_user.id
+        ).first()
+        if roster_item is None:
+            db.session.rollback()
+            return notify("Bạn không thuộc danh sách sinh viên khi phiên được mở.", "error", "scan")
+        if AttendanceRecord.query.filter_by(
+            session_id=attendance_session.id, student_id=current_user.id
+        ).first():
+            db.session.rollback()
+            return notify("Bạn đã điểm danh trong phiên này.", "info", "scan")
+
+        db.session.add(AttendanceRecord(session_id=attendance_session.id, student_id=current_user.id))
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return notify("Bạn đã điểm danh trong phiên này.", "info", "scan")
+    except Exception:
+        db.session.rollback()
+        raise
+    return notify("Điểm danh thành công: " + attendance_session.classroom.class_name, endpoint="history")
+
+
+@app.get("/history")
+@login_required
+def history():
+    if current_user.role != "student":
+        abort(403)
+    records = (
+        AttendanceRecord.query.filter_by(student_id=current_user.id)
+        .order_by(AttendanceRecord.check_in_time.desc())
+        .all()
+    )
+    return render_template("history.html", records=records)
+
+
+if __name__ == "__main__":
+    with app.app_context():
+        demo_password = initialize_demo_data()
+    if demo_password:
+        print("Tài khoản demo: gv01, sv01, sv02")
+        print("Mật khẩu demo (chỉ hiển thị lần đầu):", demo_password)
+    app.run(debug=False)

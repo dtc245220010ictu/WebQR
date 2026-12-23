@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block title %}Lịch sử điểm danh{% endblock %}
+{% block content %}
+  <div class="page-heading"><div><p class="eyebrow">SINH VIÊN</p><h1>Lịch sử điểm danh</h1></div><a class="button" href="{{ url_for('scan') }}">Quét QR</a></div>
+  <section class="card table-wrap"><table><thead><tr><th>Lớp</th><th>Môn học</th><th>Thời gian (UTC+7)</th></tr></thead><tbody>
+    {% for record in records %}<tr><td>{{ record.attendance_session.classroom.class_code }}</td><td>{{ record.attendance_session.classroom.class_name }}</td><td>{{ record.check_in_time|vn_datetime }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">Chưa có lượt điểm danh nào.</td></tr>{% endfor %}
+  </tbody></table></section>
+{% endblock %}

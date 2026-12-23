@@ -1,0 +1,11 @@
+venv/
+.venv/
+QR_Attendance_HMAC/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+instance/
+*.db
+*.sqlite
+.vscode/

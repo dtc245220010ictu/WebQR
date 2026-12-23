@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+{% block title %}Mã QR · {{ attendance_session.classroom.class_code }}{% endblock %}
+{% block content %}
+  <p><a class="back-link" href="{{ url_for('sessions', class_id=attendance_session.class_id) }}">← Các phiên điểm danh</a></p>
+  <div class="page-heading"><div><p class="eyebrow">{{ attendance_session.classroom.class_code }}</p><h1>{{ attendance_session.classroom.class_name }}</h1></div>
+    <a class="button secondary" href="{{ url_for('results', session_id=attendance_session.id) }}">Xem kết quả</a>
+  </div>
+  <section class="card qr-card">
+    {% if qr_image %}
+      {% if qr_is_dynamic %}
+        <p class="dynamic-qr-note"><span class="live-dot"></span> QR ĐỘNG · TỰ LÀM MỚI MỖI 15 GIÂY</p>
+      {% else %}
+        <p class="status open">● QR CHIA SẺ · HẾT HẠN {{ attendance_session.expires_at|vn_datetime }}</p>
+      {% endif %}
+      <img id="live-qr" class="qr-image" src="data:image/png;base64,{{ qr_image }}" alt="Mã QR điểm danh có thời hạn" {% if qr_is_dynamic %}data-refresh-url="{{ url_for('refresh_session_qr_image', session_id=attendance_session.id) }}"{% endif %}>
+      {% if qr_is_dynamic %}
+        <p id="qr-timer" class="qr-timer">Mã đang được bảo vệ khỏi việc dùng lại ảnh chụp.</p>
+        <p class="qr-share-limitation">QR cũ sẽ bị từ chối sau khi đổi mã. Tính năng này không thể chặn quay/chia sẻ trực tiếp màn hình từ thiết bị khác.</p>
+      {% else %}
+        <p class="muted">Giảng viên có thể cho sinh viên quét trực tiếp hoặc gửi ảnh QR trong thời hạn phiên.</p>
+      {% endif %}
+      <form method="post" action="{{ url_for('close_session', session_id=attendance_session.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button danger" type="submit">Đóng phiên ngay</button></form>
+    {% else %}
+      <p class="status closed">● {{ 'PHIÊN ĐÃ ĐÓNG' if attendance_session.status == 'closed' else 'PHIÊN ĐÃ HẾT HẠN' }}</p>
+      <p>Mã QR không còn được hiển thị vì không thể dùng để điểm danh.</p>
+    {% endif %}
+  </section>
+  <section class="card table-wrap"><div class="section-heading"><h2>Kết quả hiện tại</h2><a href="{{ url_for('export_results', session_id=attendance_session.id) }}">Xuất Excel ↓</a></div>
+    <table><thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Kết quả</th></tr></thead><tbody>
+      {% for row in rows %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.record.check_in_time|vn_datetime if row.record else row.status }}</td></tr>{% endfor %}
+    </tbody></table>
+  </section>
+{% endblock %}
+{% block scripts %}{% if qr_is_dynamic %}<script src="{{ url_for('static', filename='js/qr-refresh.js') }}"></script>{% endif %}{% endblock %}

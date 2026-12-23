@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% block title %}Tổng quan · Điểm danh QR{% endblock %}
+{% block content %}
+  {% if current_user.role == 'teacher' %}
+    <section class="hero-panel">
+      <div>
+        <p class="eyebrow">GIẢNG VIÊN</p>
+        <h1>Tổng quan lớp học</h1>
+        <p class="muted">Tạo phiên điểm danh, theo dõi kết quả và xuất danh sách theo từng lớp.</p>
+        <a class="button hero-button" href="{{ url_for('classes') }}">Quản lý lớp học</a>
+      </div>
+      <div class="hero-visual" aria-hidden="true"><div class="scan-grid">{% for i in range(25) %}<i></i>{% endfor %}</div></div>
+    </section>
+    <div class="stat-strip">
+      <div class="stat-chip"><b>{{ classes|length }}</b><span>Lớp đang quản lý</span></div>
+      <div class="stat-chip"><b>QR</b><span>Phiên có thời hạn</span></div>
+      <div class="stat-chip"><b>HMAC</b><span>Xác thực dữ liệu</span></div>
+    </div>
+    <section class="card">
+      <div class="section-heading"><div><p class="eyebrow">KHÔNG GIAN GIẢNG DẠY</p><h2>Lớp học của bạn</h2></div><a href="{{ url_for('classes') }}">Xem tất cả →</a></div>
+      {% if classes %}
+        <div class="card-grid">
+          {% for classroom in classes %}
+            <a class="summary-card" href="{{ url_for('class_detail', class_id=classroom.id) }}">
+              <span class="eyebrow">{{ classroom.class_code }}</span>
+              <strong>{{ classroom.class_name }}</strong>
+              <span>{{ classroom.members|length }} sinh viên · {{ classroom.sessions|length }} phiên</span>
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="muted">Chưa có lớp học. Hãy tạo lớp đầu tiên để bắt đầu điểm danh.</p>
+      {% endif %}
+    </section>
+  {% else %}
+    <section class="hero-panel">
+      <div>
+        <p class="eyebrow">SINH VIÊN · {{ current_user.student_code }}</p>
+        <h1>Điểm danh sinh viên</h1>
+        <p class="muted">Quét mã QR do giảng viên hiển thị để ghi nhận có mặt trong phiên học.</p>
+        <a class="button hero-button" href="{{ url_for('scan') }}">Quét mã QR</a>
+      </div>
+      <div class="hero-visual" aria-hidden="true"><div class="scan-grid">{% for i in range(25) %}<i></i>{% endfor %}</div></div>
+    </section>
+    <div class="stat-strip">
+      <div class="stat-chip"><b>{{ memberships|length }}</b><span>Lớp đang theo học</span></div>
+      <div class="stat-chip"><b>{{ records|length }}</b><span>Lượt đã điểm danh</span></div>
+      <div class="stat-chip"><b>HMAC</b><span>Kiểm tra QR an toàn</span></div>
+    </div>
+    <div class="two-columns">
+      <section class="card"><p class="eyebrow">LỊCH HỌC</p><h2>Lớp đang học</h2>
+        {% for membership in memberships %}
+          <p><strong>{{ membership.classroom.class_code }}</strong><br><span class="muted">{{ membership.classroom.class_name }}</span></p>
+        {% else %}<p class="muted">Bạn chưa thuộc lớp nào.</p>{% endfor %}
+      </section>
+      <section class="card"><p class="eyebrow">HOẠT ĐỘNG</p><h2>5 lượt gần nhất</h2>
+        {% for record in records[:5] %}
+          <p><strong>{{ record.attendance_session.classroom.class_name }}</strong><br><span class="muted">{{ record.check_in_time|vn_datetime }}</span></p>
+        {% else %}<p class="muted">Chưa có lượt điểm danh.</p>{% endfor %}
+      </section>
+    </div>
+  {% endif %}
+{% endblock %}
