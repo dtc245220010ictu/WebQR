@@ -2,6 +2,7 @@
   const startButton = document.querySelector("#start-camera");
   if (!startButton) return;
 
+  const chooseImageButton = document.querySelector("#choose-qr-image");
   const fileInput = document.querySelector("#qr-file");
   const video = document.querySelector("#camera");
   const notice = document.querySelector("#scan-notice");
@@ -9,11 +10,19 @@
   const payload = document.querySelector("#qr-payload");
   const textInput = document.querySelector("#qr-text");
   const textSubmit = document.querySelector("#submit-text");
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   let stream = null;
   let stopped = false;
 
-  const supportsDetector = "BarcodeDetector" in window;
-  const detector = supportsDetector ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
+  let detector = null;
+  if ("BarcodeDetector" in window) {
+    try {
+      detector = new BarcodeDetector({ formats: ["qr_code"] });
+    } catch (_) {
+      detector = null;
+    }
+  }
 
   function setNotice(message) {
     notice.textContent = message;
@@ -34,32 +43,107 @@
     form.submit();
   }
 
+  function sourceSize(source) {
+    return {
+      width: source.videoWidth || source.naturalWidth || source.width || 0,
+      height: source.videoHeight || source.naturalHeight || source.height || 0,
+    };
+  }
+
+  function decodeWithJsQr(source) {
+    if (!context || typeof window.jsQR !== "function") return null;
+
+    const { width, height } = sourceSize(source);
+    if (!width || !height) return null;
+
+    const scale = Math.min(1, 1600 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+    const result = window.jsQR(
+      context.getImageData(0, 0, canvas.width, canvas.height).data,
+      canvas.width,
+      canvas.height,
+      { inversionAttempts: "attemptBoth" },
+    );
+    return result?.data || null;
+  }
+
   async function detect(source) {
-    if (!detector) {
-      setNotice("Trình duyệt chưa hỗ trợ quét QR. Hãy dùng Chrome/Edge mới hoặc dán dữ liệu QR.");
-      return false;
+    if (detector) {
+      try {
+        const codes = await detector.detect(source);
+        if (codes.length && codes[0].rawValue) {
+          submit(codes[0].rawValue);
+          return true;
+        }
+      } catch (_) {
+        // jsQR below is used when the browser implementation cannot read this source.
+      }
     }
-    const codes = await detector.detect(source);
-    if (codes.length && codes[0].rawValue) {
-      submit(codes[0].rawValue);
-      return true;
+
+    try {
+      const value = decodeWithJsQr(source);
+      if (value) {
+        submit(value);
+        return true;
+      }
+    } catch (_) {
+      // The caller shows a friendly message after a failed scan.
     }
     return false;
   }
+
+  async function loadImage(file) {
+    if ("createImageBitmap" in window) {
+      try {
+        const bitmap = await createImageBitmap(file);
+        return { source: bitmap, release: () => bitmap.close() };
+      } catch (_) {
+        // Fall through to an HTML image, which supports more browser combinations.
+      }
+    }
+
+    const imageUrl = URL.createObjectURL(file);
+    const image = new Image();
+    try {
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = imageUrl;
+      });
+      return { source: image, release: () => URL.revokeObjectURL(imageUrl) };
+    } catch (error) {
+      URL.revokeObjectURL(imageUrl);
+      throw error;
+    }
+  }
+
+  chooseImageButton?.addEventListener("click", () => fileInput.click());
 
   fileInput.addEventListener("change", async event => {
     stopCamera();
     const file = event.target.files[0];
     if (!file) return;
-    try {
-      const bitmap = await createImageBitmap(file);
-      const found = await detect(bitmap);
-      bitmap.close();
-      if (!found && detector) setNotice("Chưa đọc được QR. Hãy chọn ảnh rõ đủ bốn góc mã.");
-    } catch (_) {
-      setNotice("Không thể đọc ảnh này. Hãy thử ảnh PNG hoặc JPG khác.");
+    if (file.type && !file.type.startsWith("image/")) {
+      setNotice("Hãy chọn một ảnh QR (PNG, JPG hoặc WebP).");
+      event.target.value = "";
+      return;
     }
-    event.target.value = "";
+
+    setNotice("Đã chọn ảnh, đang đọc mã QR…");
+    let image;
+    try {
+      image = await loadImage(file);
+      const found = await detect(image.source);
+      if (!found) setNotice("Chưa đọc được QR. Hãy chọn ảnh rõ, đủ bốn góc mã và không bị mờ.");
+    } catch (_) {
+      setNotice("Không thể mở ảnh này. Hãy thử lại bằng ảnh PNG, JPG hoặc WebP.");
+    } finally {
+      image?.release();
+      event.target.value = "";
+    }
   });
 
   startButton.addEventListener("click", async () => {
@@ -67,10 +151,11 @@
       setNotice("Trình duyệt không hỗ trợ camera. Hãy chọn ảnh QR.");
       return;
     }
-    if (!detector) {
-      setNotice("Trình duyệt chưa hỗ trợ quét QR bằng camera. Hãy dùng Chrome/Edge mới hoặc chọn ảnh QR.");
+    if (!detector && typeof window.jsQR !== "function") {
+      setNotice("Trình duyệt chưa tải được bộ quét QR. Hãy kiểm tra mạng hoặc dán dữ liệu QR thủ công.");
       return;
     }
+
     stopCamera();
     stopped = false;
     try {
@@ -81,13 +166,8 @@
       setNotice("Đưa mã QR vào khung hình…");
       const scanFrame = async () => {
         if (stopped || !stream) return;
-        try {
-          const found = await detect(video);
-          if (!found) window.setTimeout(scanFrame, 250);
-        } catch (_) {
-          setNotice("Camera không đọc được mã. Hãy giữ mã rõ và đủ sáng.");
-          window.setTimeout(scanFrame, 400);
-        }
+        const found = await detect(video);
+        if (!found && !stopped) window.setTimeout(scanFrame, 250);
       };
       scanFrame();
     } catch (_) {
