@@ -8,6 +8,7 @@ import os
 import secrets
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from dotenv import load_dotenv
 
@@ -22,6 +23,38 @@ def normalize_database_url(url: str) -> str:
     if url.startswith("postgresql://"):
         return "postgresql+psycopg://" + url.removeprefix("postgresql://")
     return url
+
+
+def build_mysql_url(
+    host: str,
+    port: str,
+    user: str,
+    password: str,
+    database: str,
+) -> str:
+    return (
+        "mysql+pymysql://"
+        f"{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{quote_plus(database)}"
+        "?charset=utf8mb4"
+    )
+
+
+def configured_database_url() -> str:
+    """Ưu tiên URL triển khai, sau đó là thông số MySQL local, rồi SQLite."""
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        return normalize_database_url(database_url)
+
+    mysql_host = os.getenv("MYSQL_HOST")
+    if mysql_host:
+        return build_mysql_url(
+            mysql_host,
+            os.getenv("MYSQL_PORT", "3306"),
+            os.getenv("MYSQL_USER", "root"),
+            os.getenv("MYSQL_PASSWORD", ""),
+            os.getenv("MYSQL_DATABASE", "qr_attendance"),
+        )
+    return "sqlite:///attendance.db"
 
 
 def ensure_local_secrets() -> None:
@@ -47,9 +80,7 @@ load_dotenv(ENV_FILE, override=False)
 class Config:
     SECRET_KEY = os.getenv("SECRET_KEY")
     HMAC_SECRET_KEY = os.getenv("HMAC_SECRET_KEY")
-    SQLALCHEMY_DATABASE_URI = normalize_database_url(
-        os.getenv("DATABASE_URL", "sqlite:///attendance.db")
-    )
+    SQLALCHEMY_DATABASE_URI = configured_database_url()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
     PERMANENT_SESSION_LIFETIME = timedelta(hours=8)

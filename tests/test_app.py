@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 os.environ["DATABASE_URL"] = "sqlite://"
 
 from app import app, current_qr_data
-from config import normalize_database_url
+from config import build_mysql_url, normalize_database_url
 from hmac_service import create_qr_data
 from models import AttendanceRecord, AttendanceSession, ClassStudent, Classroom, SessionQrPolicy, SessionStudent, User, db, utc_now
 
@@ -206,6 +206,12 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertEqual(
             normalize_database_url("postgresql://user:pass@host/database?sslmode=require"),
             "postgresql+psycopg://user:pass@host/database?sslmode=require",
+        )
+
+    def test_mysql_url_uses_pymysql_and_utf8mb4(self):
+        self.assertEqual(
+            build_mysql_url("127.0.0.1", "3306", "root", "p@ss word", "qr_attendance"),
+            "mysql+pymysql://root:p%40ss+word@127.0.0.1:3306/qr_attendance?charset=utf8mb4",
         )
 
 

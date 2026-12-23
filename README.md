@@ -41,6 +41,17 @@ python -m unittest discover -s tests -v
 
 Các kiểm thử sử dụng cơ sở dữ liệu SQLite trong bộ nhớ và không thay đổi dữ liệu demo.
 
+## Dùng MySQL Workbench (lưu dữ liệu local)
+
+MySQL Workbench là công cụ quản lý; dữ liệu nằm trong MySQL Server. MySQL80 cần đang chạy trên máy.
+
+1. Mở MySQL Workbench, kết nối tới MySQL Server rồi mở và chạy [mysql_setup.sql](mysql_setup.sql) để tạo database `qr_attendance`.
+2. Chép các dòng trong `.env.mysql.example` vào `.env` và thay `MYSQL_PASSWORD` bằng mật khẩu MySQL của bạn. Không đưa `.env` lên Git.
+3. Dừng rồi chạy lại ứng dụng. SQLAlchemy sẽ tự tạo các bảng trong schema `qr_attendance`.
+4. Với database trống, chạy `python init_db.py --seed-demo` một lần để tạo `gv01`, `sv01`, `sv02`.
+
+Sau đó nhấn Refresh trong Workbench, schema `qr_attendance` sẽ có các bảng như `users`, `classes`, `attendance_sessions` và `attendance_records`. Dữ liệu SQLite cũ không được sao chép tự động sang MySQL.
+
 ## Bảo mật và giới hạn
 
 - `SECRET_KEY` cho phiên Flask và `HMAC_SECRET_KEY` 32 byte là hai khóa độc lập trong `.env`.
