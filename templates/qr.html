@@ -25,6 +25,15 @@
       <p>Mã QR không còn được hiển thị vì không thể dùng để điểm danh.</p>
     {% endif %}
   </section>
+  {% if outside_roster_scans %}
+    <section class="card table-wrap scan-alert-card">
+      <div class="section-heading"><div><p class="eyebrow">CẢNH BÁO</p><h2>Lượt quét ngoài danh sách ({{ outside_roster_scans|length }})</h2></div></div>
+      <p class="muted">Các sinh viên dưới đây quét QR hợp lệ nhưng không thuộc danh sách đã chốt. Họ không được ghi nhận có mặt.</p>
+      <table><thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Thời điểm quét</th></tr></thead><tbody>
+        {% for scan in outside_roster_scans %}<tr><td>{{ scan.student.student_code or scan.student.username }}</td><td>{{ scan.student.full_name }}</td><td>{{ scan.scanned_at|vn_datetime }}</td></tr>{% endfor %}
+      </tbody></table>
+    </section>
+  {% endif %}
   <section class="card table-wrap"><div class="section-heading"><h2>Kết quả hiện tại</h2><a href="{{ url_for('export_results', session_id=attendance_session.id) }}">Xuất Excel ↓</a></div>
     <table><thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Kết quả</th></tr></thead><tbody>
       {% for row in rows %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.record.check_in_time|vn_datetime if row.record else row.status }}</td></tr>{% endfor %}

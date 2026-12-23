@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from config import Config
 from hmac_service import create_qr_data, generate_qr_image, verify_qr_data
-from models import AttendanceRecord, AttendanceSession, ClassStudent, Classroom, SessionQrPolicy, SessionStudent, User, db, utc_now
+from models import AttendanceRecord, AttendanceSession, ClassStudent, Classroom, OutsideRosterScan, SessionQrPolicy, SessionStudent, User, db, utc_now
 
 
 app = Flask(__name__)
@@ -554,6 +554,11 @@ def session_detail(session_id: str):
     attendance_session = owned_session(session_id)
     qr_data = refresh_qr_data(attendance_session) if attendance_session.is_valid() else None
     qr_image = generate_qr_image(qr_data) if qr_data else None
+    outside_roster_scans = sorted(
+        attendance_session.outside_roster_scans,
+        key=lambda scan: scan.scanned_at,
+        reverse=True,
+    )
     return render_template(
         "qr.html",
         attendance_session=attendance_session,
@@ -562,6 +567,7 @@ def session_detail(session_id: str):
             attendance_session.qr_policy and attendance_session.qr_policy.qr_mode == "dynamic"
         ),
         rows=attendance_rows(attendance_session),
+        outside_roster_scans=outside_roster_scans,
     )
 
 
@@ -677,8 +683,8 @@ def check_attendance():
         return notify("QR sai định dạng hoặc HMAC không hợp lệ.", "error", "scan")
 
     try:
-        # SQLite chỉ có một writer; PostgreSQL dùng transaction mặc định và
-        # ràng buộc unique trong AttendanceRecord để chặn bản ghi trùng.
+        # SQLite chỉ có một writer; các ràng buộc unique trong bản ghi điểm
+        # danh và cảnh báo ngoài danh sách giúp chặn dữ liệu trùng.
         db.session.rollback()
         if db.engine.dialect.name == "sqlite":
             db.session.execute(text("BEGIN IMMEDIATE"))
@@ -700,8 +706,27 @@ def check_attendance():
             session_id=attendance_session.id, student_id=current_user.id
         ).first()
         if roster_item is None:
-            db.session.rollback()
-            return notify("Bạn không thuộc danh sách sinh viên khi phiên được mở.", "error", "scan")
+            # Mỗi sinh viên chỉ tạo một cảnh báo trong một phiên để không làm
+            # giảng viên nhận nhiều thông báo khi người dùng quét lại QR.
+            existing_alert = OutsideRosterScan.query.filter_by(
+                session_id=attendance_session.id, student_id=current_user.id
+            ).first()
+            if existing_alert is None:
+                db.session.add(
+                    OutsideRosterScan(
+                        session_id=attendance_session.id,
+                        student_id=current_user.id,
+                    )
+                )
+                db.session.commit()
+            else:
+                db.session.rollback()
+            return notify(
+                "Bạn không có trong danh sách phiên này nên chưa được xác nhận có mặt. "
+                "Giảng viên đã được thông báo.",
+                "info",
+                "scan",
+            )
         if AttendanceRecord.query.filter_by(
             session_id=attendance_session.id, student_id=current_user.id
         ).first():
@@ -713,6 +738,15 @@ def check_attendance():
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
+        if OutsideRosterScan.query.filter_by(
+            session_id=qr_data["data"]["session_id"], student_id=current_user.id
+        ).first():
+            return notify(
+                "Bạn không có trong danh sách phiên này nên chưa được xác nhận có mặt. "
+                "Giảng viên đã được thông báo.",
+                "info",
+                "scan",
+            )
         return notify("Bạn đã điểm danh trong phiên này.", "info", "scan")
     except Exception:
         db.session.rollback()

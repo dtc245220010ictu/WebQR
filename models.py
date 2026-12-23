@@ -206,6 +206,42 @@ class SessionStudent(db.Model):
     )
 
 
+class OutsideRosterScan(db.Model):
+    """Lần quét QR hợp lệ của sinh viên không thuộc danh sách phiên."""
+
+    __tablename__ = "outside_roster_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    session_id = db.Column(
+        db.String(36),
+        db.ForeignKey("attendance_sessions.id"),
+        nullable=False,
+    )
+
+    student_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id"),
+        nullable=False,
+    )
+
+    scanned_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    attendance_session = db.relationship(
+        "AttendanceSession", backref="outside_roster_scans"
+    )
+
+    student = db.relationship("User")
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "session_id",
+            "student_id",
+            name="unique_outside_roster_scan",
+        ),
+    )
+
+
 class SessionQrPolicy(db.Model):
     """Chính sách phát QR riêng của một phiên điểm danh."""
 

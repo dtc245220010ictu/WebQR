@@ -15,7 +15,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 from app import app, current_qr_data
 from config import build_mysql_url, normalize_database_url
 from hmac_service import create_qr_data
-from models import AttendanceRecord, AttendanceSession, ClassStudent, Classroom, SessionQrPolicy, SessionStudent, User, db, utc_now
+from models import AttendanceRecord, AttendanceSession, ClassStudent, Classroom, OutsideRosterScan, SessionQrPolicy, SessionStudent, User, db, utc_now
 
 
 class AttendanceAppTests(unittest.TestCase):
@@ -106,7 +106,7 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertIn("QR đã hết hạn", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 0)
 
-    def test_closed_session_and_non_member_are_rejected(self):
+    def test_closed_session_is_rejected_and_outside_student_creates_alert(self):
         session_item = db.session.get(AttendanceSession, self.session_id)
         session_item.status = "closed"
         db.session.commit()
@@ -119,8 +119,21 @@ class AttendanceAppTests(unittest.TestCase):
         db.session.commit()
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Bạn không thuộc danh sách sinh viên", response.get_data(as_text=True))
+        self.assertIn("Giảng viên đã được thông báo", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 0)
+        self.assertEqual(OutsideRosterScan.query.count(), 1)
+
+        # Quét lại không tạo thêm thông báo trùng cho cùng một phiên.
+        response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
+        self.assertIn("Giảng viên đã được thông báo", response.get_data(as_text=True))
+        self.assertEqual(OutsideRosterScan.query.count(), 1)
+
+        self.client.post("/logout")
+        self.login("gvtest", "teacher-password")
+        response = self.client.get(f"/sessions/{self.session_id}")
+        page = response.get_data(as_text=True)
+        self.assertIn("Lượt quét ngoài danh sách (1)", page)
+        self.assertIn("svother", page)
 
     def test_student_added_after_opening_cannot_use_existing_qr(self):
         # Sinh viên này được thêm vào lớp sau khi phiên đã chốt danh sách.
@@ -128,8 +141,9 @@ class AttendanceAppTests(unittest.TestCase):
         db.session.commit()
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Bạn không thuộc danh sách sinh viên", response.get_data(as_text=True))
+        self.assertIn("Giảng viên đã được thông báo", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 0)
+        self.assertEqual(OutsideRosterScan.query.count(), 1)
 
     def test_teacher_can_export_results(self):
         db.session.add(AttendanceRecord(session_id=self.session_id, student_id=self.student_id))
