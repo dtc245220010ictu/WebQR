@@ -28,9 +28,9 @@
   {% if outside_roster_scans %}
     <section class="card table-wrap scan-alert-card">
       <div class="section-heading"><div><p class="eyebrow">CẢNH BÁO</p><h2>Lượt quét ngoài danh sách ({{ outside_roster_scans|length }})</h2></div></div>
-      <p class="muted">Các sinh viên dưới đây quét QR hợp lệ nhưng không thuộc danh sách đã chốt. Họ không được ghi nhận có mặt.</p>
-      <table><thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Thời điểm quét</th></tr></thead><tbody>
-        {% for scan in outside_roster_scans %}<tr><td>{{ scan.student.student_code or scan.student.username }}</td><td>{{ scan.student.full_name }}</td><td>{{ scan.scanned_at|vn_datetime }}</td></tr>{% endfor %}
+      <p class="muted">Các sinh viên dưới đây quét QR hợp lệ nhưng không thuộc danh sách đã chốt. Chọn “Đồng ý điểm danh” để xác nhận có mặt cho từng sinh viên.</p>
+      <table><thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Thời điểm quét</th><th>Trạng thái</th></tr></thead><tbody>
+        {% for scan in outside_roster_scans %}<tr><td>{{ scan.student.student_code or scan.student.username }}</td><td>{{ scan.student.full_name }}</td><td>{{ scan.scanned_at|vn_datetime }}</td><td>{% if scan.student_id in approved_student_ids %}<span class="status open">ĐÃ XÁC NHẬN</span>{% else %}<form class="scan-approval-form" method="post" action="{{ url_for('approve_outside_roster_scan', session_id=attendance_session.id, scan_id=scan.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Đồng ý điểm danh</button></form>{% endif %}</td></tr>{% endfor %}
       </tbody></table>
     </section>
   {% endif %}

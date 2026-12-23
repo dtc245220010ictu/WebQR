@@ -7,7 +7,7 @@ Website Flask dành cho bài tập Mật mã học: giảng viên quản lý l�
 - Hai vai trò: giảng viên và sinh viên, phân quyền ở máy chủ; mỗi tài khoản tự đổi mật khẩu sau khi đăng nhập.
 - Mật khẩu mặc định: sinh viên `sv123456`, giảng viên `gv123456`. Đây chỉ là mật khẩu khởi tạo, cần đổi ngay sau lần đăng nhập đầu tiên.
 - Quản lý lớp, thêm sinh viên, tạo phiên QR có thời hạn 1–180 phút và đóng phiên.
-- Mỗi phiên phải chốt danh sách bằng danh sách lớp có sẵn hoặc tải tệp Excel `.xlsx`/CSV `.csv`; sinh viên trong danh sách được xác nhận tự động khi quét QR. Sinh viên quét hợp lệ nhưng ngoài danh sách không được ghi có mặt, đồng thời tạo cảnh báo cho giảng viên.
+- Mỗi phiên phải chốt danh sách bằng danh sách lớp có sẵn hoặc tải tệp Excel `.xlsx`/CSV `.csv`; sinh viên trong danh sách được xác nhận tự động khi quét QR. Sinh viên quét hợp lệ nhưng ngoài danh sách tạo cảnh báo; giảng viên có thể duyệt từng cảnh báo để ghi nhận có mặt.
 - QR chứa `session_id`, `class_id`, `expires_at` cùng thẻ HMAC-SHA256.
 - Khi tạo phiên, giảng viên chọn **QR chia sẻ** (ảnh QR giữ nguyên) hoặc **QR động** (đổi mỗi 15 giây để hạn chế việc gửi ảnh chụp QR).
 - Sinh viên quét bằng camera/ảnh trên trình duyệt hỗ trợ `BarcodeDetector`, hoặc dán dữ liệu QR khi cần.

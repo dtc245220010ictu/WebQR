@@ -135,6 +135,27 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertIn("Lượt quét ngoài danh sách (1)", page)
         self.assertIn("svother", page)
 
+        alert = OutsideRosterScan.query.one()
+        response = self.client.post(
+            f"/sessions/{self.session_id}/outside-roster-scans/{alert.id}/approve",
+            follow_redirects=True,
+        )
+        self.assertIn("Đã xác nhận điểm danh", response.get_data(as_text=True))
+        self.assertEqual(AttendanceRecord.query.count(), 1)
+        self.assertEqual(
+            AttendanceRecord.query.one().student_id,
+            self.other_student.id,
+        )
+        self.assertIn("ĐÃ XÁC NHẬN", response.get_data(as_text=True))
+        results = self.client.get(f"/sessions/{self.session_id}/results")
+        self.assertIn("Có mặt (GV xác nhận)", results.get_data(as_text=True))
+
+        # Sau khi giảng viên đồng ý, sinh viên quét lại sẽ nhận màn hình thành công.
+        self.client.post("/logout")
+        self.login("svother", "other-password")
+        response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
+        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+
     def test_student_added_after_opening_cannot_use_existing_qr(self):
         # Sinh viên này được thêm vào lớp sau khi phiên đã chốt danh sách.
         db.session.add(ClassStudent(class_id=self.classroom.id, student_id=self.other_student.id))

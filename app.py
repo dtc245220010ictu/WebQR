@@ -534,6 +534,10 @@ def owned_session(session_id: str) -> AttendanceSession:
 
 def attendance_rows(attendance_session: AttendanceSession):
     checked_in = {record.student_id: record for record in attendance_session.records}
+    roster_student_ids = {item.student_id for item in attendance_session.roster}
+    approved_outside_student_ids = {
+        scan.student_id for scan in attendance_session.outside_roster_scans
+    }
     rows = []
     for roster_item in sorted(attendance_session.roster, key=lambda item: item.student_code):
         record = checked_in.get(roster_item.student_id)
@@ -543,6 +547,25 @@ def attendance_rows(attendance_session: AttendanceSession):
                 "name": roster_item.full_name,
                 "record": record,
                 "status": "Có mặt" if record else ("Chưa điểm danh" if attendance_session.is_valid() else "Vắng"),
+            }
+        )
+    # Khi giảng viên đồng ý một lượt quét ngoài danh sách, bản ghi đó cũng
+    # phải có mặt trong kết quả và tệp xuất, dù sinh viên không nằm trong
+    # ảnh chụp danh sách ban đầu của phiên.
+    for record in sorted(
+        (item for item in attendance_session.records if item.student_id not in roster_student_ids),
+        key=lambda item: item.student.student_code or item.student.username,
+    ):
+        rows.append(
+            {
+                "code": record.student.student_code or record.student.username,
+                "name": record.student.full_name,
+                "record": record,
+                "status": (
+                    "Có mặt (GV xác nhận)"
+                    if record.student_id in approved_outside_student_ids
+                    else "Có mặt"
+                ),
             }
         )
     return rows
@@ -559,6 +582,9 @@ def session_detail(session_id: str):
         key=lambda scan: scan.scanned_at,
         reverse=True,
     )
+    approved_student_ids = {
+        record.student_id for record in attendance_session.records
+    }
     return render_template(
         "qr.html",
         attendance_session=attendance_session,
@@ -568,6 +594,49 @@ def session_detail(session_id: str):
         ),
         rows=attendance_rows(attendance_session),
         outside_roster_scans=outside_roster_scans,
+        approved_student_ids=approved_student_ids,
+    )
+
+
+@app.post("/sessions/<session_id>/outside-roster-scans/<int:scan_id>/approve")
+@login_required
+def approve_outside_roster_scan(session_id: str, scan_id: int):
+    """Giảng viên xác nhận có mặt cho sinh viên quét ngoài danh sách."""
+    attendance_session = owned_session(session_id)
+    scan = OutsideRosterScan.query.filter_by(
+        id=scan_id, session_id=attendance_session.id
+    ).first_or_404()
+    existing_record = AttendanceRecord.query.filter_by(
+        session_id=attendance_session.id, student_id=scan.student_id
+    ).first()
+    if existing_record:
+        return notify(
+            "Sinh viên này đã được xác nhận điểm danh.",
+            "info",
+            "session_detail",
+            session_id=attendance_session.id,
+        )
+
+    db.session.add(
+        AttendanceRecord(
+            session_id=attendance_session.id,
+            student_id=scan.student_id,
+        )
+    )
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return notify(
+            "Sinh viên này đã được xác nhận điểm danh.",
+            "info",
+            "session_detail",
+            session_id=attendance_session.id,
+        )
+    return notify(
+        f"Đã xác nhận điểm danh cho {scan.student.full_name}.",
+        endpoint="session_detail",
+        session_id=attendance_session.id,
     )
 
 
@@ -706,6 +775,12 @@ def check_attendance():
             session_id=attendance_session.id, student_id=current_user.id
         ).first()
         if roster_item is None:
+            approved_record = AttendanceRecord.query.filter_by(
+                session_id=attendance_session.id, student_id=current_user.id
+            ).first()
+            if approved_record:
+                db.session.rollback()
+                return redirect(url_for("attendance_success", record_id=approved_record.id))
             # Mỗi sinh viên chỉ tạo một cảnh báo trong một phiên để không làm
             # giảng viên nhận nhiều thông báo khi người dùng quét lại QR.
             existing_alert = OutsideRosterScan.query.filter_by(
