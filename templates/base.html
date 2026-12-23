@@ -28,6 +28,7 @@
       <div class="account">
         <span class="avatar" aria-hidden="true">{{ current_user.full_name[0]|upper }}</span>
         <span class="account-name">{{ current_user.full_name }}</span>
+        <a class="account-password-link" href="{{ url_for('change_own_password') }}">Đổi mật khẩu</a>
         <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button class="logout-button" type="submit">Đăng xuất</button>

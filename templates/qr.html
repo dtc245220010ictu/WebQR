@@ -19,7 +19,7 @@
       {% else %}
         <p class="muted">Giảng viên có thể cho sinh viên quét trực tiếp hoặc gửi ảnh QR trong thời hạn phiên.</p>
       {% endif %}
-      <form method="post" action="{{ url_for('close_session', session_id=attendance_session.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button danger" type="submit">Đóng phiên ngay</button></form>
+      <div class="qr-actions"><a class="button secondary" href="{{ url_for('download_session_qr_image', session_id=attendance_session.id) }}">Tải ảnh QR (PNG) ↓</a><form method="post" action="{{ url_for('close_session', session_id=attendance_session.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button danger" type="submit">Đóng phiên ngay</button></form></div>
     {% else %}
       <p class="status closed">● {{ 'PHIÊN ĐÃ ĐÓNG' if attendance_session.status == 'closed' else 'PHIÊN ĐÃ HẾT HẠN' }}</p>
       <p>Mã QR không còn được hiển thị vì không thể dùng để điểm danh.</p>

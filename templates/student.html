@@ -5,12 +5,11 @@
   <div class="page-heading"><div><p class="eyebrow">{{ classroom.class_code }}</p><h1>Sinh viên trong lớp</h1></div></div>
   <section class="card">
     <h2>Thêm sinh viên</h2>
-    <p class="muted">Mỗi sinh viên có mật khẩu riêng do giảng viên đặt. Nếu tài khoản đã tồn tại, chỉ cần nhập mã sinh viên; tài khoản mới cần họ tên và mật khẩu khởi tạo.</p>
+    <p class="muted">Tài khoản sinh viên mới có mật khẩu mặc định <strong>sv123456</strong>. Sinh viên có thể tự đổi sau khi đăng nhập; giảng viên vẫn có thể đặt lại khi cần.</p>
     <form method="post" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Mã sinh viên<input name="username" required maxlength="30" placeholder="VD: sv03"></label>
       <label>Họ và tên<input name="full_name" maxlength="100" placeholder="Chỉ cho tài khoản mới"></label>
-      <label>Mật khẩu khởi tạo<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Chỉ cho tài khoản mới"></label>
       <button class="button" type="submit">Thêm vào lớp</button>
     </form>
   </section>

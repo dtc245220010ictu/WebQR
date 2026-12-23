@@ -4,8 +4,10 @@ Website Flask dành cho bài tập Mật mã học: giảng viên quản lý l�
 
 ## Chức năng
 
-- Hai vai trò: giảng viên và sinh viên, phân quyền ở máy chủ; giảng viên đặt mật khẩu khởi tạo và đặt lại mật khẩu riêng cho từng sinh viên trong lớp.
+- Hai vai trò: giảng viên và sinh viên, phân quyền ở máy chủ; mỗi tài khoản tự đổi mật khẩu sau khi đăng nhập.
+- Mật khẩu mặc định: sinh viên `sv123456`, giảng viên `gv123456`. Đây chỉ là mật khẩu khởi tạo, cần đổi ngay sau lần đăng nhập đầu tiên.
 - Quản lý lớp, thêm sinh viên, tạo phiên QR có thời hạn 1–180 phút và đóng phiên.
+- Mỗi phiên phải chốt danh sách bằng danh sách lớp có sẵn hoặc tải tệp Excel `.xlsx`/CSV `.csv`; chỉ sinh viên trong danh sách phiên mới được xác nhận khi quét QR.
 - QR chứa `session_id`, `class_id`, `expires_at` cùng thẻ HMAC-SHA256.
 - Khi tạo phiên, giảng viên chọn **QR chia sẻ** (ảnh QR giữ nguyên) hoặc **QR động** (đổi mỗi 15 giây để hạn chế việc gửi ảnh chụp QR).
 - Sinh viên quét bằng camera/ảnh trên trình duyệt hỗ trợ `BarcodeDetector`, hoặc dán dữ liệu QR khi cần.
@@ -27,7 +29,7 @@ python app.py
 
 Mở `http://127.0.0.1:5000`.
 
-Ở lần chạy đầu tiên, ứng dụng tạo `.env`, `instance/attendance.db` và ba tài khoản mẫu `gv01`, `sv01`, `sv02`. Mỗi tài khoản có một mật khẩu ngẫu nhiên riêng, chỉ được in ở Terminal một lần. Sau khi đăng nhập bằng `gv01`, giảng viên có thể vào **Lớp học → Quản lý sinh viên** để đặt lại mật khẩu riêng cho từng sinh viên. Lưu chúng ở nơi riêng; không đưa `.env`, cơ sở dữ liệu hoặc mật khẩu vào bài nộp.
+Ở lần chạy đầu tiên, ứng dụng tạo `.env`, `instance/attendance.db` và ba tài khoản mẫu `gv01`, `sv01`, `sv02`. Đăng nhập `gv01` bằng `gv123456`; `sv01` và `sv02` dùng `sv123456`. Sau đó mỗi người chọn **Đổi mật khẩu** để đặt mật khẩu riêng. Không đưa `.env`, cơ sở dữ liệu hoặc mật khẩu thực tế vào bài nộp.
 
 Nếu cần làm lại dữ liệu demo, hãy đổi tên hoặc xóa riêng tệp `instance/attendance.db` khi ứng dụng đã dừng. Lần chạy kế tiếp sẽ tạo dữ liệu mới và in mật khẩu mới.
 
@@ -72,6 +74,6 @@ Không triển khai SQLite lên Vercel: dữ liệu tệp cục bộ của serve
    - `HMAC_SECRET_KEY`: 64 ký tự hex (32 byte) riêng.
    - `SESSION_COOKIE_SECURE=true`.
 3. Import GitHub repository vào Vercel. Vercel tự nhận `app.py` là Flask entrypoint và cài dependencies từ `requirements.txt`; không cần chạy `python app.py` trên Vercel.
-4. Schema được tự tạo ở request đầu tiên. Nếu muốn khởi tạo chủ động, chạy `python init_db.py` trong môi trường đã có ba biến ở trên. Với database trống, chạy `python init_db.py --seed-demo` một lần từ máy cục bộ để tạo tài khoản `gv01`, `sv01`, `sv02`; mỗi tài khoản có mật khẩu riêng được Terminal in ra.
+4. Schema được tự tạo ở request đầu tiên. Nếu muốn khởi tạo chủ động, chạy `python init_db.py` trong môi trường đã có ba biến ở trên. Với database trống, chạy `python init_db.py --seed-demo` một lần từ máy cục bộ để tạo `gv01` (mật khẩu `gv123456`) và `sv01`, `sv02` (mật khẩu `sv123456`).
 
 Vercel dùng Python 3.12 theo tệp `.python-version`. Không đưa `.env`, `.env.local` hay URL database vào Git.

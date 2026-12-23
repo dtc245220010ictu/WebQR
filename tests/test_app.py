@@ -6,7 +6,7 @@ import os
 import unittest
 from datetime import timedelta
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 # Phải đặt trước khi app được import: Flask-SQLAlchemy khởi tạo engine ngay
 # khi extension được gắn vào ứng dụng.
@@ -81,6 +81,8 @@ class AttendanceAppTests(unittest.TestCase):
         self.login("svtest", "student-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
         self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+        self.assertIn("Sinh viên", response.get_data(as_text=True))
+        self.assertIn("TEST01 · Lớp kiểm thử", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 1)
 
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
@@ -140,6 +142,14 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertEqual(sheet["A3"].value, "svtest")
         self.assertEqual(sheet["C3"].value, "Có mặt")
 
+    def test_teacher_can_download_current_qr_image(self):
+        self.login("gvtest", "teacher-password")
+        response = self.client.get(f"/sessions/{self.session_id}/qr-download")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "image/png")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        self.assertTrue(response.data.startswith(b"\x89PNG\r\n\x1a\n"))
+
     def test_teacher_can_set_a_student_specific_password(self):
         membership = ClassStudent.query.filter_by(class_id=self.classroom.id, student_id=self.student_id).one()
         self.login("gvtest", "teacher-password")
@@ -151,6 +161,45 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertIn("Đã đặt lại mật khẩu", response.get_data(as_text=True))
         self.assertTrue(db.session.get(User, self.student_id).check_password("new-student-password"))
         self.assertFalse(db.session.get(User, self.student_id).check_password("student-password"))
+
+    def test_user_can_change_their_own_password(self):
+        self.login("svtest", "student-password")
+        response = self.client.post(
+            "/account/password",
+            data={
+                "current_password": "student-password",
+                "new_password": "student-new-password",
+                "confirmation": "student-new-password",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Đã đổi mật khẩu", response.get_data(as_text=True))
+        self.assertTrue(db.session.get(User, self.student_id).check_password("student-new-password"))
+
+        self.client.post("/logout")
+        self.login("gvtest", "teacher-password")
+        response = self.client.post(
+            "/account/password",
+            data={
+                "current_password": "teacher-password",
+                "new_password": "teacher-new-password",
+                "confirmation": "teacher-new-password",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Đã đổi mật khẩu", response.get_data(as_text=True))
+        self.assertTrue(db.session.get(User, self.teacher.id).check_password("teacher-new-password"))
+
+    def test_new_student_uses_the_default_password(self):
+        self.login("gvtest", "teacher-password")
+        response = self.client.post(
+            f"/classes/{self.classroom.id}/students",
+            data={"username": "svnew", "full_name": "Sinh viên mới"},
+            follow_redirects=True,
+        )
+        self.assertIn("mật khẩu mặc định sv123456", response.get_data(as_text=True))
+        student = User.query.filter_by(username="svnew").one()
+        self.assertTrue(student.check_password("sv123456"))
 
     def test_student_cannot_reset_a_classmate_password(self):
         membership = ClassStudent.query.filter_by(class_id=self.classroom.id, student_id=self.student_id).one()
@@ -185,7 +234,7 @@ class AttendanceAppTests(unittest.TestCase):
         self.login("gvtest", "teacher-password")
         response = self.client.post(
             f"/classes/{self.classroom.id}/sessions",
-            data={"minutes": "10"},
+            data={"minutes": "10", "roster_source": "class"},
         )
         self.assertEqual(response.status_code, 302)
         created = (
@@ -197,11 +246,53 @@ class AttendanceAppTests(unittest.TestCase):
         roster = SessionStudent.query.filter_by(session_id=created.id).all()
         self.assertEqual([(item.student_code, item.full_name) for item in roster], [("svtest", "Sinh viên")])
 
+    def test_uploaded_roster_creates_default_account_and_limits_check_in(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Mã sinh viên", "Họ và tên"])
+        sheet.append(["svtest", "Sinh viên"])
+        sheet.append(["svupload", "Sinh viên từ tệp"])
+        uploaded_file = io.BytesIO()
+        workbook.save(uploaded_file)
+        uploaded_file.seek(0)
+
+        self.login("gvtest", "teacher-password")
+        response = self.client.post(
+            f"/classes/{self.classroom.id}/sessions",
+            data={
+                "minutes": "10",
+                "qr_mode": "share",
+                "roster_source": "upload",
+                "roster_file": (uploaded_file, "danh-sach.xlsx"),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        created = (
+            AttendanceSession.query.filter(AttendanceSession.id != self.session_id)
+            .order_by(AttendanceSession.created_at.desc())
+            .first()
+        )
+        self.assertEqual(
+            [(item.student_code, item.full_name) for item in created.roster],
+            [("svtest", "Sinh viên"), ("svupload", "Sinh viên từ tệp")],
+        )
+        uploaded_student = User.query.filter_by(username="svupload").one()
+        self.assertTrue(uploaded_student.check_password("sv123456"))
+
+        self.client.post("/logout")
+        self.login("svupload", "sv123456")
+        response = self.client.post(
+            "/attendance/check",
+            data={"qr": json.dumps(create_qr_data(created))},
+            follow_redirects=True,
+        )
+        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+
     def test_dynamic_qr_expires_independently_of_session(self):
         self.login("gvtest", "teacher-password")
         self.client.post(
             f"/classes/{self.classroom.id}/sessions",
-            data={"minutes": "10", "qr_mode": "dynamic"},
+            data={"minutes": "10", "qr_mode": "dynamic", "roster_source": "class"},
         )
         created = (
             AttendanceSession.query.filter(AttendanceSession.id != self.session_id)

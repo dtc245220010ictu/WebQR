@@ -1,16 +1,19 @@
 """Ứng dụng điểm danh QR có xác thực HMAC-SHA256."""
 
+import base64
+import csv
 import io
 import json
 import re
 import secrets
+import unicodedata
 from datetime import timedelta
 from threading import Lock
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
 from flask_wtf import CSRFProtect
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 
@@ -30,6 +33,9 @@ login_manager.login_view = "login"
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
+DEFAULT_STUDENT_PASSWORD = "sv123456"
+DEFAULT_TEACHER_PASSWORD = "gv123456"
+MAX_ROSTER_ROWS = 500
 QR_DYNAMIC_TTL_SECONDS = 15
 schema_lock = Lock()
 schema_initialized = False
@@ -117,6 +123,87 @@ def create_user(username: str, full_name: str, password: str, role: str = "stude
     return user
 
 
+def normalized_label(value) -> str:
+    """So sánh nhãn cột tiếng Việt không phụ thuộc dấu hoặc viết hoa."""
+    text_value = unicodedata.normalize("NFD", str(value or "").strip().lower())
+    return "".join(character for character in text_value if not unicodedata.combining(character))
+
+
+def parse_roster_rows(rows) -> list[tuple[str, str]]:
+    """Đọc mã sinh viên và họ tên từ hai cột đầu của danh sách điểm danh."""
+    students = []
+    seen_codes = set()
+    header_names = {"ma sinh vien", "mssv", "student code", "username", "tai khoan"}
+
+    for row_number, row in enumerate(rows, start=1):
+        values = list(row)
+        code = str(values[0] or "").strip().lower() if values else ""
+        name = str(values[1] or "").strip() if len(values) > 1 else ""
+        if not code:
+            continue
+        if row_number == 1 and normalized_label(code) in header_names:
+            continue
+        if not USERNAME_PATTERN.fullmatch(code):
+            raise ValueError(f"Dòng {row_number}: mã sinh viên không hợp lệ.")
+        if len(name) > 100:
+            raise ValueError(f"Dòng {row_number}: họ tên không được quá 100 ký tự.")
+        if code in seen_codes:
+            continue
+        seen_codes.add(code)
+        students.append((code, name or f"Sinh viên {code}"))
+        if len(students) > MAX_ROSTER_ROWS:
+            raise ValueError(f"Danh sách tối đa {MAX_ROSTER_ROWS} sinh viên.")
+
+    if not students:
+        raise ValueError("Danh sách tải lên chưa có mã sinh viên hợp lệ.")
+    return students
+
+
+def parse_roster_upload(upload) -> list[tuple[str, str]]:
+    """Đọc danh sách .xlsx hoặc .csv trong bộ nhớ, không lưu tệp lên máy chủ."""
+    if upload is None or not upload.filename:
+        raise ValueError("Hãy chọn tệp danh sách điểm danh.")
+
+    filename = upload.filename.lower()
+    if filename.endswith(".csv"):
+        try:
+            text_value = upload.read().decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            raise ValueError("Tệp CSV cần được lưu theo mã hóa UTF-8.") from error
+        return parse_roster_rows(csv.reader(io.StringIO(text_value)))
+
+    if not filename.endswith(".xlsx"):
+        raise ValueError("Chỉ hỗ trợ tệp Excel .xlsx hoặc CSV .csv.")
+
+    workbook = None
+    try:
+        workbook = load_workbook(upload, read_only=True, data_only=True)
+        rows = list(workbook.active.iter_rows(values_only=True))
+    except Exception as error:
+        raise ValueError("Không thể đọc tệp Excel. Hãy dùng tệp .xlsx hợp lệ.") from error
+    finally:
+        if workbook is not None:
+            workbook.close()
+    return parse_roster_rows(rows)
+
+
+def build_uploaded_roster(classroom: Classroom, upload) -> list[User]:
+    """Tạo tài khoản mặc định nếu cần, thêm vào lớp và trả danh sách của phiên."""
+    roster = []
+    member_ids = {membership.student_id for membership in classroom.members}
+    for code, full_name in parse_roster_upload(upload):
+        student = User.query.filter(or_(User.username == code, User.student_code == code)).first()
+        if student is not None and student.role != "student":
+            raise ValueError(f"Mã {code} đang thuộc một tài khoản không phải sinh viên.")
+        if student is None:
+            student = create_user(code, full_name, DEFAULT_STUDENT_PASSWORD)
+        if student.id not in member_ids:
+            db.session.add(ClassStudent(classroom=classroom, student=student))
+            member_ids.add(student.id)
+        roster.append(student)
+    return roster
+
+
 def current_qr_data(attendance_session: AttendanceSession):
     """Trả về QR đang hợp lệ; QR động hết lượt sẽ không được chấp nhận."""
     policy = attendance_session.qr_policy
@@ -149,9 +236,9 @@ def initialize_demo_data() -> dict[str, str] | None:
         return None
 
     credentials = {
-        "gv01": secrets.token_urlsafe(10),
-        "sv01": secrets.token_urlsafe(10),
-        "sv02": secrets.token_urlsafe(10),
+        "gv01": DEFAULT_TEACHER_PASSWORD,
+        "sv01": DEFAULT_STUDENT_PASSWORD,
+        "sv02": DEFAULT_STUDENT_PASSWORD,
     }
     teacher = create_user("gv01", "Giảng viên demo", credentials["gv01"], "teacher")
     classroom = Classroom(class_code="CNTT1", class_name="Mật mã học", teacher_id=teacher.id)
@@ -195,6 +282,30 @@ def logout():
     logout_user()
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.route("/account/password", methods=["GET", "POST"])
+@login_required
+def change_own_password():
+    """Cho phép mọi tài khoản tự đổi mật khẩu sau khi đăng nhập."""
+    if request.method == "POST":
+        current_password = request.form.get("current_password", "")
+        new_password = request.form.get("new_password", "")
+        confirmation = request.form.get("confirmation", "")
+        if not current_user.check_password(current_password):
+            return notify("Mật khẩu hiện tại không đúng.", "error", "change_own_password")
+        if not PASSWORD_MIN_LENGTH <= len(new_password) <= PASSWORD_MAX_LENGTH:
+            return notify(
+                f"Mật khẩu mới phải từ {PASSWORD_MIN_LENGTH} đến {PASSWORD_MAX_LENGTH} ký tự.",
+                "error",
+                "change_own_password",
+            )
+        if new_password != confirmation:
+            return notify("Xác nhận mật khẩu mới chưa khớp.", "error", "change_own_password")
+        current_user.set_password(new_password)
+        db.session.commit()
+        return notify("Đã đổi mật khẩu. Hãy giữ mật khẩu mới của bạn an toàn.", endpoint="change_own_password")
+    return render_template("account_password.html")
 
 
 @app.get("/dashboard")
@@ -281,26 +392,22 @@ def students(class_id: int):
     if request.method == "POST":
         username = request.form.get("username", "").strip().lower()
         full_name = request.form.get("full_name", "").strip()
-        password = request.form.get("password", "")
         if not USERNAME_PATTERN.fullmatch(username):
             return notify("Tài khoản sinh viên dài 3–30 ký tự, chỉ gồm chữ, số, ., _ hoặc -.", "error", "students", class_id=class_id)
 
         student = User.query.filter(
             or_(User.username == username, User.student_code == username), User.role == "student"
         ).first()
+        created_new_student = student is None
         if student is None:
-            if (
-                not full_name
-                or len(full_name) > 100
-                or not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH
-            ):
+            if not full_name or len(full_name) > 100:
                 return notify(
-                    f"Tài khoản mới cần họ tên và mật khẩu từ {PASSWORD_MIN_LENGTH} đến {PASSWORD_MAX_LENGTH} ký tự.",
+                    "Tài khoản mới cần họ tên hợp lệ.",
                     "error",
                     "students",
                     class_id=class_id,
                 )
-            student = create_user(username, full_name, password)
+            student = create_user(username, full_name, DEFAULT_STUDENT_PASSWORD)
 
         if ClassStudent.query.filter_by(class_id=classroom.id, student_id=student.id).first():
             db.session.rollback()
@@ -311,7 +418,10 @@ def students(class_id: int):
         except IntegrityError:
             db.session.rollback()
             return notify("Không thể thêm sinh viên. Kiểm tra lại dữ liệu.", "error", "students", class_id=class_id)
-        return notify("Đã thêm sinh viên vào lớp.", endpoint="students", class_id=class_id)
+        message = "Đã thêm sinh viên vào lớp."
+        if created_new_student:
+            message += f" Tài khoản mới dùng mật khẩu mặc định {DEFAULT_STUDENT_PASSWORD}."
+        return notify(message, endpoint="students", class_id=class_id)
 
     memberships = sorted(classroom.members, key=lambda item: item.student.student_code or "")
     return render_template("student.html", classroom=classroom, memberships=memberships)
@@ -359,12 +469,33 @@ def sessions(class_id: int):
     if request.method == "POST":
         minutes = request.form.get("minutes", type=int)
         qr_mode = request.form.get("qr_mode", "share")
+        roster_source = request.form.get("roster_source", "")
         if minutes is None or not 1 <= minutes <= 180:
             return notify("Thời hạn phải từ 1 đến 180 phút.", "error", "sessions", class_id=class_id)
         if qr_mode not in {"share", "dynamic"}:
             return notify("Chế độ QR không hợp lệ.", "error", "sessions", class_id=class_id)
-        if not classroom.members:
-            return notify("Hãy thêm ít nhất một sinh viên trước khi tạo phiên.", "error", "students", class_id=class_id)
+        if roster_source == "class":
+            roster_students = [membership.student for membership in classroom.members]
+            if not roster_students:
+                return notify(
+                    "Danh sách lớp đang trống. Hãy thêm sinh viên hoặc tải danh sách lên.",
+                    "error",
+                    "sessions",
+                    class_id=class_id,
+                )
+        elif roster_source == "upload":
+            try:
+                roster_students = build_uploaded_roster(classroom, request.files.get("roster_file"))
+            except ValueError as error:
+                db.session.rollback()
+                return notify(str(error), "error", "sessions", class_id=class_id)
+        else:
+            return notify(
+                "Hãy chọn danh sách lớp có sẵn hoặc tải danh sách điểm danh lên.",
+                "error",
+                "sessions",
+                class_id=class_id,
+            )
         attendance_session = AttendanceSession(
             classroom=classroom,
             expires_at=utc_now() + timedelta(minutes=minutes),
@@ -376,13 +507,13 @@ def sessions(class_id: int):
             policy.qr_nonce = secrets.token_urlsafe(18)
             policy.nonce_expires_at = utc_now() + timedelta(seconds=QR_DYNAMIC_TTL_SECONDS)
         db.session.add(policy)
-        for membership in classroom.members:
+        for student in roster_students:
             db.session.add(
                 SessionStudent(
                     session_id=attendance_session.id,
-                    student_id=membership.student_id,
-                    student_code=membership.student.student_code,
-                    full_name=membership.student.full_name,
+                    student_id=student.id,
+                    student_code=student.student_code,
+                    full_name=student.full_name,
                 )
             )
         db.session.commit()
@@ -450,6 +581,25 @@ def refresh_session_qr_image(session_id: str):
         else attendance_session.expires_at.isoformat() + "Z"
     )
     return jsonify({"image": generate_qr_image(qr_data), "valid_until": valid_until})
+
+
+@app.get("/sessions/<session_id>/qr-download")
+@login_required
+def download_session_qr_image(session_id: str):
+    """Tải ảnh PNG của QR hiện đang hợp lệ cho giảng viên sở hữu phiên."""
+    attendance_session = owned_session(session_id)
+    if not attendance_session.is_valid():
+        return notify("Phiên đã kết thúc nên không thể tải QR.", "error", "session_detail", session_id=session_id)
+    qr_data = refresh_qr_data(attendance_session)
+    if qr_data is None:
+        return notify("QR không còn hợp lệ.", "error", "session_detail", session_id=session_id)
+    image_bytes = base64.b64decode(generate_qr_image(qr_data))
+    return send_file(
+        io.BytesIO(image_bytes),
+        as_attachment=True,
+        download_name=f"qr-diem-danh-{attendance_session.classroom.class_code}-{attendance_session.id[:8]}.png",
+        mimetype="image/png",
+    )
 
 
 @app.post("/sessions/<session_id>/close")
@@ -557,7 +707,8 @@ def check_attendance():
             db.session.rollback()
             return notify("Bạn đã điểm danh trong phiên này.", "info", "scan")
 
-        db.session.add(AttendanceRecord(session_id=attendance_session.id, student_id=current_user.id))
+        record = AttendanceRecord(session_id=attendance_session.id, student_id=current_user.id)
+        db.session.add(record)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -565,7 +716,17 @@ def check_attendance():
     except Exception:
         db.session.rollback()
         raise
-    return notify("Điểm danh thành công: " + attendance_session.classroom.class_name, endpoint="history")
+    return redirect(url_for("attendance_success", record_id=record.id))
+
+
+@app.get("/attendance/success/<int:record_id>")
+@login_required
+def attendance_success(record_id: int):
+    """Màn hình xác nhận dành riêng cho sinh viên vừa điểm danh."""
+    if current_user.role != "student":
+        abort(403)
+    record = AttendanceRecord.query.filter_by(id=record_id, student_id=current_user.id).first_or_404()
+    return render_template("attendance_success.html", record=record)
 
 
 @app.get("/history")

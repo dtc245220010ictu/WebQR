@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Điểm danh thành công · Điểm danh QR{% endblock %}
+{% block content %}
+  <section class="card attendance-success-card">
+    <div class="success-icon" aria-hidden="true">✓</div>
+    <p class="eyebrow">ĐÃ GHI NHẬN</p>
+    <h1>Điểm danh thành công</h1>
+    <p class="muted">Hệ thống đã xác nhận bạn có mặt trong phiên điểm danh.</p>
+    <dl class="attendance-details">
+      <div><dt>Sinh viên</dt><dd>{{ record.student.full_name }}</dd></div>
+      <div><dt>Mã sinh viên</dt><dd>{{ record.student.student_code }}</dd></div>
+      <div><dt>Lớp điểm danh</dt><dd>{{ record.attendance_session.classroom.class_code }} · {{ record.attendance_session.classroom.class_name }}</dd></div>
+      <div><dt>Thời gian</dt><dd>{{ record.check_in_time|vn_datetime }}</dd></div>
+    </dl>
+    <div class="success-actions"><a class="button" href="{{ url_for('history') }}">Xem lịch sử</a><a class="button secondary" href="{{ url_for('scan') }}">Quét mã khác</a></div>
+  </section>
+{% endblock %}

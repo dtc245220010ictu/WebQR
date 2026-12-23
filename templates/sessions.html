@@ -4,9 +4,16 @@
   <p><a class="back-link" href="{{ url_for('class_detail', class_id=classroom.id) }}">← {{ classroom.class_name }}</a></p>
   <div class="page-heading"><div><p class="eyebrow">{{ classroom.class_code }}</p><h1>Phiên điểm danh</h1></div></div>
   <section class="card">
-    <h2>Tạo phiên QR</h2><p class="muted">QR được ký HMAC-SHA256 và chỉ hợp lệ trong thời gian đã chọn.</p>
-    <form method="post" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h2>Tạo phiên QR</h2><p class="muted">QR được ký HMAC-SHA256 và chỉ hợp lệ trong thời gian đã chọn. Mỗi phiên phải chốt danh sách sinh viên để xác nhận khi quét mã.</p>
+    <form method="post" class="inline-form" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Thời hạn (phút)<input name="minutes" type="number" min="1" max="180" value="5" required></label>
+      <fieldset class="roster-picker">
+        <legend>Danh sách điểm danh</legend>
+        <label class="roster-option"><input name="roster_source" type="radio" value="class" checked> Dùng danh sách lớp có sẵn ({{ classroom.members|length }} sinh viên)</label>
+        <label class="roster-option"><input name="roster_source" type="radio" value="upload"> Tải danh sách mới cho phiên này</label>
+        <label class="roster-file">Tệp Excel/CSV<input name="roster_file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+        <small>Cột 1: mã sinh viên; cột 2: họ tên (không bắt buộc). Sinh viên mới trong tệp sẽ được tạo với mật khẩu mặc định <b>sv123456</b>.</small>
+      </fieldset>
       <fieldset class="qr-mode-picker">
         <legend>Chế độ hiển thị QR</legend>
         <label class="mode-option">
