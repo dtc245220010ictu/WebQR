@@ -5,22 +5,22 @@
   <div class="page-heading"><div><p class="eyebrow">{{ classroom.class_code }}</p><h1>Sinh viên trong lớp</h1></div></div>
   <section class="card">
     <h2>Thêm sinh viên</h2>
-    <p class="muted">Tài khoản sinh viên mới có mật khẩu mặc định <strong>sv123456</strong>. Sinh viên có thể tự đổi sau khi đăng nhập; giảng viên vẫn có thể đặt lại khi cần.</p>
+    <p class="muted">Tài khoản sinh viên mới có mật khẩu mặc định <strong>sv123456</strong>. Có thể điền họ tên để cập nhật tên của tài khoản đã có. Sinh viên được thêm vào lớp sẽ tự được đồng bộ vào các phiên đang mở của lớp.</p>
     <form method="post" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Mã sinh viên<input name="username" required maxlength="30" placeholder="VD: sv03"></label>
-      <label>Họ và tên<input name="full_name" maxlength="100" placeholder="Chỉ cho tài khoản mới"></label>
+      <label>Họ và tên<input name="full_name" maxlength="100" placeholder="Tạo mới hoặc cập nhật tên"></label>
       <button class="button" type="submit">Thêm vào lớp</button>
     </form>
   </section>
   <section class="card table-wrap"><h2>Danh sách ({{ memberships|length }})</h2>
     <table><thead><tr><th>Mã sinh viên</th><th>Họ và tên</th><th>Quản lý mật khẩu</th><th></th></tr></thead><tbody>
-      {% for membership in memberships %}<tr><td>{{ membership.student.student_code }}</td><td>{{ membership.student.full_name }}</td><td>
+      {% for membership in memberships %}<tr><td>{{ membership.student.student_code }}</td><td><form method="post" class="inline-form student-name-form" action="{{ url_for('update_student_name', class_id=classroom.id, membership_id=membership.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="visually-hidden" for="name-{{ membership.id }}">Họ và tên {{ membership.student.student_code }}</label><input id="name-{{ membership.id }}" name="full_name" value="{{ membership.student.full_name }}" maxlength="100" required><button class="button secondary" type="submit">Lưu tên</button></form></td><td>
         <form method="post" class="inline-form" action="{{ url_for('reset_student_password', class_id=classroom.id, membership_id=membership.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="visually-hidden" for="password-{{ membership.id }}">Mật khẩu mới cho {{ membership.student.student_code }}</label><input id="password-{{ membership.id }}" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required placeholder="Mật khẩu mới"><button class="button secondary" type="submit">Đặt lại</button></form>
       </td><td>
         {% if not classroom.sessions %}<form method="post" action="{{ url_for('remove_student', class_id=classroom.id, membership_id=membership.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="link-button danger-text" type="submit">Gỡ</button></form>{% endif %}
       </td></tr>{% else %}<tr><td colspan="4" class="muted">Chưa có sinh viên.</td></tr>{% endfor %}
     </tbody></table>
-    <p class="muted">Mật khẩu đang lưu ở dạng mã hóa nên không thể xem lại; chỉ có thể đặt mật khẩu mới. {% if classroom.sessions %}Danh sách được khóa sau khi có phiên để bảo toàn lịch sử điểm danh.{% endif %}</p>
+    <p class="muted">Mật khẩu đang lưu ở dạng mã hóa nên không thể xem lại; chỉ có thể đặt mật khẩu mới. Các phiên đã đóng giữ nguyên lịch sử; sinh viên thêm vào lớp được đồng bộ vào phiên đang mở.</p>
   </section>
 {% endblock %}

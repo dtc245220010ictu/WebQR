@@ -166,15 +166,36 @@ class AttendanceAppTests(unittest.TestCase):
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
         self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
 
-    def test_student_added_after_opening_cannot_use_existing_qr(self):
-        # Sinh viên này được thêm vào lớp sau khi phiên đã chốt danh sách.
-        db.session.add(ClassStudent(class_id=self.classroom.id, student_id=self.other_student.id))
-        db.session.commit()
+    def test_student_added_to_class_is_synced_to_open_session_and_can_be_renamed(self):
+        self.login("gvtest", "teacher-password")
+        response = self.client.post(
+            f"/classes/{self.classroom.id}/students",
+            data={"username": "svother", "full_name": "Sinh viên đã đổi tên"},
+            follow_redirects=True,
+        )
+        self.assertIn("Đã thêm vào 1 phiên điểm danh đang mở", response.get_data(as_text=True))
+        membership = ClassStudent.query.filter_by(
+            class_id=self.classroom.id, student_id=self.other_student.id
+        ).one()
+        self.assertEqual(membership.student.full_name, "Sinh viên đã đổi tên")
+        roster_item = SessionStudent.query.filter_by(
+            session_id=self.session_id, student_id=self.other_student.id
+        ).one()
+        self.assertEqual(roster_item.full_name, "Sinh viên đã đổi tên")
+
+        response = self.client.post(
+            f"/classes/{self.classroom.id}/students/{membership.id}/name",
+            data={"full_name": "Sinh viên tên mới"},
+            follow_redirects=True,
+        )
+        self.assertIn("Đã cập nhật họ tên sinh viên", response.get_data(as_text=True))
+        self.assertEqual(membership.student.full_name, "Sinh viên tên mới")
+        self.assertEqual(roster_item.full_name, "Sinh viên tên mới")
+
+        self.client.post("/logout")
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Đang chờ giảng viên xác nhận", response.get_data(as_text=True))
-        self.assertEqual(AttendanceRecord.query.count(), 0)
-        self.assertEqual(OutsideRosterScan.query.count(), 1)
+        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
 
     def test_teacher_can_export_results(self):
         db.session.add(AttendanceRecord(session_id=self.session_id, student_id=self.student_id))
@@ -277,6 +298,8 @@ class AttendanceAppTests(unittest.TestCase):
         scan_page = self.client.get("/scan").get_data(as_text=True)
         self.assertIn('id="start-camera"', scan_page)
         self.assertIn('id="stop-camera"', scan_page)
+        self.assertIn('id="qr-file"', scan_page)
+        self.assertNotIn('id="choose-qr-image"', scan_page)
 
     def test_starting_session_snapshots_current_roster(self):
         self.login("gvtest", "teacher-password")

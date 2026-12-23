@@ -205,6 +205,30 @@ def build_uploaded_roster(classroom: Classroom, upload) -> list[User]:
     return roster
 
 
+def add_student_to_open_session_rosters(classroom: Classroom, student: User) -> int:
+    """Đồng bộ sinh viên mới vào các phiên đang mở của chính lớp đó."""
+    added_count = 0
+    for attendance_session in classroom.sessions:
+        if not attendance_session.is_valid():
+            continue
+        roster_item = SessionStudent.query.filter_by(
+            session_id=attendance_session.id, student_id=student.id
+        ).first()
+        if roster_item is None:
+            db.session.add(
+                SessionStudent(
+                    session_id=attendance_session.id,
+                    student_id=student.id,
+                    student_code=student.student_code or student.username,
+                    full_name=student.full_name,
+                )
+            )
+            added_count += 1
+        else:
+            roster_item.full_name = student.full_name
+    return added_count
+
+
 def current_qr_data(attendance_session: AttendanceSession):
     """Trả về QR đang hợp lệ; QR động hết lượt sẽ không được chấp nhận."""
     policy = attendance_session.qr_policy
@@ -400,8 +424,15 @@ def students(class_id: int):
             or_(User.username == username, User.student_code == username), User.role == "student"
         ).first()
         created_new_student = student is None
+        if full_name and len(full_name) > 100:
+            return notify(
+                "Họ tên không được quá 100 ký tự.",
+                "error",
+                "students",
+                class_id=class_id,
+            )
         if student is None:
-            if not full_name or len(full_name) > 100:
+            if not full_name:
                 return notify(
                     "Tài khoản mới cần họ tên hợp lệ.",
                     "error",
@@ -409,23 +440,57 @@ def students(class_id: int):
                     class_id=class_id,
                 )
             student = create_user(username, full_name, DEFAULT_STUDENT_PASSWORD)
+            db.session.flush()
+        elif full_name:
+            student.full_name = full_name
 
-        if ClassStudent.query.filter_by(class_id=classroom.id, student_id=student.id).first():
-            db.session.rollback()
-            return notify("Sinh viên đã thuộc lớp này.", "error", "students", class_id=class_id)
-        db.session.add(ClassStudent(classroom=classroom, student=student))
+        membership = ClassStudent.query.filter_by(
+            class_id=classroom.id, student_id=student.id
+        ).first()
+        if membership is None:
+            db.session.add(ClassStudent(classroom=classroom, student=student))
+        synced_count = add_student_to_open_session_rosters(classroom, student)
         try:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
             return notify("Không thể thêm sinh viên. Kiểm tra lại dữ liệu.", "error", "students", class_id=class_id)
-        message = "Đã thêm sinh viên vào lớp."
+        message = "Đã thêm sinh viên vào lớp." if membership is None else "Sinh viên đã thuộc lớp này."
         if created_new_student:
             message += f" Tài khoản mới dùng mật khẩu mặc định {DEFAULT_STUDENT_PASSWORD}."
+        if synced_count:
+            message += f" Đã thêm vào {synced_count} phiên điểm danh đang mở."
         return notify(message, endpoint="students", class_id=class_id)
 
     memberships = sorted(classroom.members, key=lambda item: item.student.student_code or "")
     return render_template("student.html", classroom=classroom, memberships=memberships)
+
+
+@app.post("/classes/<int:class_id>/students/<int:membership_id>/name")
+@login_required
+def update_student_name(class_id: int, membership_id: int):
+    """Giảng viên cập nhật tên hiển thị của sinh viên thuộc lớp mình."""
+    classroom = owned_class(class_id)
+    membership = ClassStudent.query.filter_by(id=membership_id, class_id=classroom.id).first_or_404()
+    full_name = request.form.get("full_name", "").strip()
+    if not full_name or len(full_name) > 100:
+        return notify(
+            "Họ tên phải có từ 1 đến 100 ký tự.",
+            "error",
+            "students",
+            class_id=class_id,
+        )
+    membership.student.full_name = full_name
+    for attendance_session in classroom.sessions:
+        if not attendance_session.is_valid():
+            continue
+        roster_item = SessionStudent.query.filter_by(
+            session_id=attendance_session.id, student_id=membership.student_id
+        ).first()
+        if roster_item is not None:
+            roster_item.full_name = full_name
+    db.session.commit()
+    return notify("Đã cập nhật họ tên sinh viên.", endpoint="students", class_id=class_id)
 
 
 @app.post("/classes/<int:class_id>/students/<int:membership_id>/password")
