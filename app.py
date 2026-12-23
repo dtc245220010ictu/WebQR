@@ -908,7 +908,7 @@ def check_attendance():
             ).first()
             if approved_record:
                 db.session.rollback()
-                return notify("Bạn đã điểm danh thành công.", endpoint="scan")
+                return redirect(url_for("attendance_success", record_id=approved_record.id))
             # Mỗi sinh viên chỉ tạo một cảnh báo trong một phiên để không làm
             # giảng viên nhận nhiều thông báo khi người dùng quét lại QR.
             existing_alert = OutsideRosterScan.query.filter_by(
@@ -950,7 +950,7 @@ def check_attendance():
     except Exception:
         db.session.rollback()
         raise
-    return notify("Bạn đã điểm danh thành công.", endpoint="scan")
+    return redirect(url_for("attendance_success", record_id=record.id))
 
 
 @app.get("/attendance/success/<int:record_id>")
