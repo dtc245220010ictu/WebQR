@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block title %}Chờ xác nhận · Điểm danh QR{% endblock %}
+{% block content %}
+  <section id="pending-attendance-card" class="card attendance-pending-card{% if record %} is-approved{% endif %}" data-status-url="{{ url_for('attendance_pending_status', scan_id=scan.id) }}" data-approved="{{ 'true' if record else 'false' }}">
+    <div id="pending-icon" class="pending-icon">{{ '✓' if record else '…' }}</div>
+    <p id="pending-eyebrow" class="eyebrow">{{ 'ĐÃ ĐƯỢC XÁC NHẬN' if record else 'YÊU CẦU ĐÃ GỬI' }}</p>
+    <h1 id="pending-title">{{ 'Giảng viên đã điểm danh cho bạn' if record else 'Đang chờ giảng viên xác nhận' }}</h1>
+    <p id="pending-message" class="muted">{% if record %}Yêu cầu điểm danh của bạn đã được giảng viên duyệt và đã lưu vào lịch sử.{% else %}Lượt quét QR đã được lưu. Bạn chưa được ghi nhận có mặt cho đến khi giảng viên đồng ý.{% endif %}</p>
+    <dl class="attendance-details">
+      <div><dt>Lớp điểm danh</dt><dd>{{ scan.attendance_session.classroom.class_code }} · {{ scan.attendance_session.classroom.class_name }}</dd></div>
+      <div><dt>Thời điểm quét</dt><dd>{{ scan.scanned_at|vn_datetime }}</dd></div>
+      <div><dt>Trạng thái</dt><dd id="pending-status">{{ 'Có mặt (GV xác nhận)' if record else 'Chờ giảng viên xác nhận' }}</dd></div>
+    </dl>
+    <p id="pending-refresh-note" class="muted pending-refresh-note"{% if record %} hidden{% endif %}>Trạng thái này sẽ tự cập nhật khi giảng viên duyệt.</p>
+    <div class="success-actions"><a id="pending-success-link" class="button" href="{{ url_for('attendance_success', record_id=record.id) if record else '#' }}"{% if not record %} hidden{% endif %}>Xem xác nhận điểm danh</a><a class="button secondary" href="{{ url_for('history') }}">Đóng thông báo</a></div>
+  </section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/pending-attendance.js') }}"></script>{% endblock %}

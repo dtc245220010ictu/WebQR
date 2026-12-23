@@ -2,8 +2,11 @@
 {% block title %}Lịch sử điểm danh{% endblock %}
 {% block content %}
   <div class="page-heading"><div><p class="eyebrow">SINH VIÊN</p><h1>Lịch sử điểm danh</h1></div><a class="button" href="{{ url_for('scan') }}">Quét QR</a></div>
-  <section class="card table-wrap"><table><thead><tr><th>Lớp</th><th>Môn học</th><th>Thời gian (UTC+7)</th></tr></thead><tbody>
-    {% for record in records %}<tr><td>{{ record.attendance_session.classroom.class_code }}</td><td>{{ record.attendance_session.classroom.class_name }}</td><td>{{ record.check_in_time|vn_datetime }}</td></tr>
-    {% else %}<tr><td colspan="3" class="muted">Chưa có lượt điểm danh nào.</td></tr>{% endfor %}
+  {% if has_teacher_approved %}
+    <section class="card teacher-approved-notice"><p class="eyebrow">ĐÃ CẬP NHẬT</p><h2>Giảng viên đã xác nhận điểm danh cho bạn</h2><p class="muted">Các lượt được giảng viên duyệt hiển thị trong lịch sử với nhãn “Có mặt (GV xác nhận)”.</p></section>
+  {% endif %}
+  <section class="card table-wrap"><table><thead><tr><th>Lớp</th><th>Môn học</th><th>Trạng thái</th><th>Thời điểm (UTC+7)</th></tr></thead><tbody>
+    {% for entry in entries %}<tr><td>{{ entry.attendance_session.classroom.class_code }}</td><td>{{ entry.attendance_session.classroom.class_name }}</td><td><span class="status {{ 'pending' if entry.is_pending else 'open' }}">{{ entry.status }}</span></td><td>{{ entry.time|vn_datetime }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">Chưa có lượt quét hoặc điểm danh nào.</td></tr>{% endfor %}
   </tbody></table></section>
 {% endblock %}

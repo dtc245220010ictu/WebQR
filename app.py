@@ -571,6 +571,50 @@ def attendance_rows(attendance_session: AttendanceSession):
     return rows
 
 
+def attendance_history_entries(student_id: int):
+    """Gộp lịch sử điểm danh chính thức và lượt quét đang chờ duyệt."""
+    records = (
+        AttendanceRecord.query.filter_by(student_id=student_id)
+        .order_by(AttendanceRecord.check_in_time.desc())
+        .all()
+    )
+    outside_scans = (
+        OutsideRosterScan.query.filter_by(student_id=student_id)
+        .order_by(OutsideRosterScan.scanned_at.desc())
+        .all()
+    )
+    records_by_session = {record.session_id: record for record in records}
+    outside_scans_by_session = {scan.session_id: scan for scan in outside_scans}
+    entries = []
+
+    for scan in outside_scans:
+        record = records_by_session.get(scan.session_id)
+        entries.append(
+            {
+                "attendance_session": scan.attendance_session,
+                "time": scan.scanned_at,
+                "status": "Có mặt (GV xác nhận)" if record else "Chờ giảng viên xác nhận",
+                "is_pending": record is None,
+                "is_teacher_approved": record is not None,
+            }
+        )
+
+    for record in records:
+        if record.session_id in outside_scans_by_session:
+            continue
+        entries.append(
+            {
+                "attendance_session": record.attendance_session,
+                "time": record.check_in_time,
+                "status": "Có mặt",
+                "is_pending": False,
+                "is_teacher_approved": False,
+            }
+        )
+
+    return sorted(entries, key=lambda item: item["time"], reverse=True)
+
+
 @app.get("/sessions/<session_id>")
 @login_required
 def session_detail(session_id: str):
@@ -787,21 +831,17 @@ def check_attendance():
                 session_id=attendance_session.id, student_id=current_user.id
             ).first()
             if existing_alert is None:
-                db.session.add(
-                    OutsideRosterScan(
-                        session_id=attendance_session.id,
-                        student_id=current_user.id,
-                    )
+                existing_alert = OutsideRosterScan(
+                    session_id=attendance_session.id,
+                    student_id=current_user.id,
                 )
+                db.session.add(existing_alert)
                 db.session.commit()
             else:
+                alert_id = existing_alert.id
                 db.session.rollback()
-            return notify(
-                "Bạn không có trong danh sách phiên này nên chưa được xác nhận có mặt. "
-                "Giảng viên đã được thông báo.",
-                "info",
-                "scan",
-            )
+                return redirect(url_for("attendance_pending", scan_id=alert_id))
+            return redirect(url_for("attendance_pending", scan_id=existing_alert.id))
         if AttendanceRecord.query.filter_by(
             session_id=attendance_session.id, student_id=current_user.id
         ).first():
@@ -813,15 +853,11 @@ def check_attendance():
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        if OutsideRosterScan.query.filter_by(
+        pending_scan = OutsideRosterScan.query.filter_by(
             session_id=qr_data["data"]["session_id"], student_id=current_user.id
-        ).first():
-            return notify(
-                "Bạn không có trong danh sách phiên này nên chưa được xác nhận có mặt. "
-                "Giảng viên đã được thông báo.",
-                "info",
-                "scan",
-            )
+        ).first()
+        if pending_scan:
+            return redirect(url_for("attendance_pending", scan_id=pending_scan.id))
         return notify("Bạn đã điểm danh trong phiên này.", "info", "scan")
     except Exception:
         db.session.rollback()
@@ -839,17 +875,54 @@ def attendance_success(record_id: int):
     return render_template("attendance_success.html", record=record)
 
 
+@app.get("/attendance/pending/<int:scan_id>")
+@login_required
+def attendance_pending(scan_id: int):
+    """Thông báo lớn cho sinh viên đang chờ giảng viên duyệt lượt quét."""
+    if current_user.role != "student":
+        abort(403)
+    scan = OutsideRosterScan.query.filter_by(
+        id=scan_id, student_id=current_user.id
+    ).first_or_404()
+    record = AttendanceRecord.query.filter_by(
+        session_id=scan.session_id, student_id=current_user.id
+    ).first()
+    return render_template("attendance_pending.html", scan=scan, record=record)
+
+
+@app.get("/attendance/pending/<int:scan_id>/status")
+@login_required
+def attendance_pending_status(scan_id: int):
+    """Trả trạng thái để thông báo chờ tự cập nhật sau khi giảng viên duyệt."""
+    if current_user.role != "student":
+        abort(403)
+    scan = OutsideRosterScan.query.filter_by(
+        id=scan_id, student_id=current_user.id
+    ).first_or_404()
+    record = AttendanceRecord.query.filter_by(
+        session_id=scan.session_id, student_id=current_user.id
+    ).first()
+    if record:
+        return jsonify(
+            {
+                "status": "approved",
+                "success_url": url_for("attendance_success", record_id=record.id),
+            }
+        )
+    return jsonify({"status": "pending"})
+
+
 @app.get("/history")
 @login_required
 def history():
     if current_user.role != "student":
         abort(403)
-    records = (
-        AttendanceRecord.query.filter_by(student_id=current_user.id)
-        .order_by(AttendanceRecord.check_in_time.desc())
-        .all()
+    entries = attendance_history_entries(current_user.id)
+    return render_template(
+        "history.html",
+        entries=entries,
+        has_teacher_approved=any(item["is_teacher_approved"] for item in entries),
     )
-    return render_template("history.html", records=records)
 
 
 if __name__ == "__main__":

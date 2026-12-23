@@ -119,13 +119,19 @@ class AttendanceAppTests(unittest.TestCase):
         db.session.commit()
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Giảng viên đã được thông báo", response.get_data(as_text=True))
+        self.assertIn("Đang chờ giảng viên xác nhận", response.get_data(as_text=True))
+        self.assertIn("Đóng thông báo", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 0)
         self.assertEqual(OutsideRosterScan.query.count(), 1)
+        alert = OutsideRosterScan.query.one()
+        status = self.client.get(f"/attendance/pending/{alert.id}/status")
+        self.assertEqual(status.get_json()["status"], "pending")
+        history = self.client.get("/history")
+        self.assertIn("Chờ giảng viên xác nhận", history.get_data(as_text=True))
 
         # Quét lại không tạo thêm thông báo trùng cho cùng một phiên.
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Giảng viên đã được thông báo", response.get_data(as_text=True))
+        self.assertIn("Đang chờ giảng viên xác nhận", response.get_data(as_text=True))
         self.assertEqual(OutsideRosterScan.query.count(), 1)
 
         self.client.post("/logout")
@@ -135,7 +141,6 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertIn("Lượt quét ngoài danh sách (1)", page)
         self.assertIn("svother", page)
 
-        alert = OutsideRosterScan.query.one()
         response = self.client.post(
             f"/sessions/{self.session_id}/outside-roster-scans/{alert.id}/approve",
             follow_redirects=True,
@@ -153,6 +158,11 @@ class AttendanceAppTests(unittest.TestCase):
         # Sau khi giảng viên đồng ý, sinh viên quét lại sẽ nhận màn hình thành công.
         self.client.post("/logout")
         self.login("svother", "other-password")
+        status = self.client.get(f"/attendance/pending/{alert.id}/status")
+        self.assertEqual(status.get_json()["status"], "approved")
+        history = self.client.get("/history")
+        self.assertIn("Giảng viên đã xác nhận điểm danh cho bạn", history.get_data(as_text=True))
+        self.assertIn("Có mặt (GV xác nhận)", history.get_data(as_text=True))
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
         self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
 
@@ -162,7 +172,7 @@ class AttendanceAppTests(unittest.TestCase):
         db.session.commit()
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Giảng viên đã được thông báo", response.get_data(as_text=True))
+        self.assertIn("Đang chờ giảng viên xác nhận", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 0)
         self.assertEqual(OutsideRosterScan.query.count(), 1)
 
