@@ -27,7 +27,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-Mở `http://127.0.0.1:5000`.
+Mở `http://127.0.0.1:5050`. Có thể đặt biến môi trường `PORT` nếu cần dùng cổng khác.
 
 Ở lần chạy đầu tiên, ứng dụng tạo `.env`, `instance/attendance.db` và ba tài khoản mẫu `gv01`, `sv01`, `sv02`. Đăng nhập `gv01` bằng `gv123456`; `sv01` và `sv02` dùng `sv123456`. Sau đó mỗi người chọn **Đổi mật khẩu** để đặt mật khẩu riêng. Không đưa `.env`, cơ sở dữ liệu hoặc mật khẩu thực tế vào bài nộp.
 

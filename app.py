@@ -4,6 +4,7 @@ import base64
 import csv
 import io
 import json
+import os
 import re
 import secrets
 import unicodedata
@@ -749,4 +750,4 @@ if __name__ == "__main__":
         print("Tài khoản demo và mật khẩu riêng (chỉ hiển thị lần đầu):")
         for username, password in demo_credentials.items():
             print(f"- {username}: {password}")
-    app.run(debug=False)
+    app.run(host="127.0.0.1", port=int(os.getenv("PORT", "5050")), debug=False)
