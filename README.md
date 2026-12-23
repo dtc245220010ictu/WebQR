@@ -4,7 +4,7 @@ Website Flask dành cho bài tập Mật mã học: giảng viên quản lý l�
 
 ## Chức năng
 
-- Hai vai trò: giảng viên và sinh viên, phân quyền ở máy chủ.
+- Hai vai trò: giảng viên và sinh viên, phân quyền ở máy chủ; giảng viên đặt mật khẩu khởi tạo và đặt lại mật khẩu riêng cho từng sinh viên trong lớp.
 - Quản lý lớp, thêm sinh viên, tạo phiên QR có thời hạn 1–180 phút và đóng phiên.
 - QR chứa `session_id`, `class_id`, `expires_at` cùng thẻ HMAC-SHA256.
 - Khi tạo phiên, giảng viên chọn **QR chia sẻ** (ảnh QR giữ nguyên) hoặc **QR động** (đổi mỗi 15 giây để hạn chế việc gửi ảnh chụp QR).
@@ -27,7 +27,7 @@ python app.py
 
 Mở `http://127.0.0.1:5000`.
 
-Ở lần chạy đầu tiên, ứng dụng tạo `.env`, `instance/attendance.db` và ba tài khoản mẫu `gv01`, `sv01`, `sv02`. Mật khẩu dùng chung chỉ được in ở Terminal một lần. Lưu nó ở nơi riêng; không đưa `.env`, cơ sở dữ liệu hoặc mật khẩu vào bài nộp.
+Ở lần chạy đầu tiên, ứng dụng tạo `.env`, `instance/attendance.db` và ba tài khoản mẫu `gv01`, `sv01`, `sv02`. Mỗi tài khoản có một mật khẩu ngẫu nhiên riêng, chỉ được in ở Terminal một lần. Sau khi đăng nhập bằng `gv01`, giảng viên có thể vào **Lớp học → Quản lý sinh viên** để đặt lại mật khẩu riêng cho từng sinh viên. Lưu chúng ở nơi riêng; không đưa `.env`, cơ sở dữ liệu hoặc mật khẩu vào bài nộp.
 
 Nếu cần làm lại dữ liệu demo, hãy đổi tên hoặc xóa riêng tệp `instance/attendance.db` khi ứng dụng đã dừng. Lần chạy kế tiếp sẽ tạo dữ liệu mới và in mật khẩu mới.
 
@@ -72,6 +72,6 @@ Không triển khai SQLite lên Vercel: dữ liệu tệp cục bộ của serve
    - `HMAC_SECRET_KEY`: 64 ký tự hex (32 byte) riêng.
    - `SESSION_COOKIE_SECURE=true`.
 3. Import GitHub repository vào Vercel. Vercel tự nhận `app.py` là Flask entrypoint và cài dependencies từ `requirements.txt`; không cần chạy `python app.py` trên Vercel.
-4. Schema được tự tạo ở request đầu tiên. Nếu muốn khởi tạo chủ động, chạy `python init_db.py` trong môi trường đã có ba biến ở trên. Với database trống, chạy `python init_db.py --seed-demo` một lần từ máy cục bộ để tạo tài khoản `gv01`, `sv01`, `sv02`; lưu mật khẩu mà Terminal in ra.
+4. Schema được tự tạo ở request đầu tiên. Nếu muốn khởi tạo chủ động, chạy `python init_db.py` trong môi trường đã có ba biến ở trên. Với database trống, chạy `python init_db.py --seed-demo` một lần từ máy cục bộ để tạo tài khoản `gv01`, `sv01`, `sv02`; mỗi tài khoản có mật khẩu riêng được Terminal in ra.
 
 Vercel dùng Python 3.12 theo tệp `.python-version`. Không đưa `.env`, `.env.local` hay URL database vào Git.

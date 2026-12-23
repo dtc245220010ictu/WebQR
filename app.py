@@ -28,6 +28,8 @@ login_manager = LoginManager(app)
 login_manager.login_view = "login"
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_LENGTH = 128
 QR_DYNAMIC_TTL_SECONDS = 15
 schema_lock = Lock()
 schema_initialized = False
@@ -140,21 +142,25 @@ def refresh_qr_data(attendance_session: AttendanceSession):
     return current_qr_data(attendance_session)
 
 
-def initialize_demo_data() -> str | None:
-    """Tạo các tài khoản demo duy nhất ở lần khởi chạy đầu tiên."""
+def initialize_demo_data() -> dict[str, str] | None:
+    """Tạo các tài khoản demo riêng biệt ở lần khởi chạy đầu tiên."""
     ensure_database_schema()
     if User.query.first():
         return None
 
-    password = secrets.token_urlsafe(10)
-    teacher = create_user("gv01", "Giảng viên demo", password, "teacher")
+    credentials = {
+        "gv01": secrets.token_urlsafe(10),
+        "sv01": secrets.token_urlsafe(10),
+        "sv02": secrets.token_urlsafe(10),
+    }
+    teacher = create_user("gv01", "Giảng viên demo", credentials["gv01"], "teacher")
     classroom = Classroom(class_code="CNTT1", class_name="Mật mã học", teacher_id=teacher.id)
     db.session.add(classroom)
     for code, name in (("sv01", "Trần Thanh Hà"), ("sv02", "Lê Minh Quân")):
-        student = create_user(code, name, password)
+        student = create_user(code, name, credentials[code])
         db.session.add(ClassStudent(classroom=classroom, student=student))
     db.session.commit()
-    return password
+    return credentials
 
 
 @app.route("/")
@@ -283,8 +289,17 @@ def students(class_id: int):
             or_(User.username == username, User.student_code == username), User.role == "student"
         ).first()
         if student is None:
-            if not full_name or len(full_name) > 100 or len(password) < 8:
-                return notify("Tài khoản mới cần họ tên và mật khẩu từ 8 ký tự.", "error", "students", class_id=class_id)
+            if (
+                not full_name
+                or len(full_name) > 100
+                or not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH
+            ):
+                return notify(
+                    f"Tài khoản mới cần họ tên và mật khẩu từ {PASSWORD_MIN_LENGTH} đến {PASSWORD_MAX_LENGTH} ký tự.",
+                    "error",
+                    "students",
+                    class_id=class_id,
+                )
             student = create_user(username, full_name, password)
 
         if ClassStudent.query.filter_by(class_id=classroom.id, student_id=student.id).first():
@@ -300,6 +315,29 @@ def students(class_id: int):
 
     memberships = sorted(classroom.members, key=lambda item: item.student.student_code or "")
     return render_template("student.html", classroom=classroom, memberships=memberships)
+
+
+@app.post("/classes/<int:class_id>/students/<int:membership_id>/password")
+@login_required
+def reset_student_password(class_id: int, membership_id: int):
+    """Giảng viên đặt lại mật khẩu của sinh viên thuộc lớp mình."""
+    classroom = owned_class(class_id)
+    membership = ClassStudent.query.filter_by(id=membership_id, class_id=classroom.id).first_or_404()
+    password = request.form.get("password", "")
+    if not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
+        return notify(
+            f"Mật khẩu mới phải từ {PASSWORD_MIN_LENGTH} đến {PASSWORD_MAX_LENGTH} ký tự.",
+            "error",
+            "students",
+            class_id=class_id,
+        )
+    membership.student.set_password(password)
+    db.session.commit()
+    return notify(
+        f"Đã đặt lại mật khẩu cho {membership.student.student_code}. Hãy gửi mật khẩu mới cho sinh viên qua kênh riêng.",
+        endpoint="students",
+        class_id=class_id,
+    )
 
 
 @app.post("/classes/<int:class_id>/students/<int:membership_id>/remove")
@@ -545,8 +583,9 @@ def history():
 
 if __name__ == "__main__":
     with app.app_context():
-        demo_password = initialize_demo_data()
-    if demo_password:
-        print("Tài khoản demo: gv01, sv01, sv02")
-        print("Mật khẩu demo (chỉ hiển thị lần đầu):", demo_password)
+        demo_credentials = initialize_demo_data()
+    if demo_credentials:
+        print("Tài khoản demo và mật khẩu riêng (chỉ hiển thị lần đầu):")
+        for username, password in demo_credentials.items():
+            print(f"- {username}: {password}")
     app.run(debug=False)

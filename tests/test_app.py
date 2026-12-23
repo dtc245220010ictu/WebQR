@@ -140,6 +140,28 @@ class AttendanceAppTests(unittest.TestCase):
         self.assertEqual(sheet["A3"].value, "svtest")
         self.assertEqual(sheet["C3"].value, "Có mặt")
 
+    def test_teacher_can_set_a_student_specific_password(self):
+        membership = ClassStudent.query.filter_by(class_id=self.classroom.id, student_id=self.student_id).one()
+        self.login("gvtest", "teacher-password")
+        response = self.client.post(
+            f"/classes/{self.classroom.id}/students/{membership.id}/password",
+            data={"password": "new-student-password"},
+            follow_redirects=True,
+        )
+        self.assertIn("Đã đặt lại mật khẩu", response.get_data(as_text=True))
+        self.assertTrue(db.session.get(User, self.student_id).check_password("new-student-password"))
+        self.assertFalse(db.session.get(User, self.student_id).check_password("student-password"))
+
+    def test_student_cannot_reset_a_classmate_password(self):
+        membership = ClassStudent.query.filter_by(class_id=self.classroom.id, student_id=self.student_id).one()
+        self.login("svtest", "student-password")
+        response = self.client.post(
+            f"/classes/{self.classroom.id}/students/{membership.id}/password",
+            data={"password": "not-authorized-password"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(db.session.get(User, self.student_id).check_password("student-password"))
+
     def test_main_pages_render_for_each_role(self):
         self.login("gvtest", "teacher-password")
         teacher_pages = [
