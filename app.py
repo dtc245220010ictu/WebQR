@@ -342,7 +342,26 @@ def dashboard():
             .order_by(Classroom.created_at.desc())
             .all()
         )
-        return render_template("dashboard.html", classes=classes)
+        outside_scans = (
+            OutsideRosterScan.query.join(AttendanceSession)
+            .join(Classroom)
+            .filter(Classroom.teacher_id == current_user.id)
+            .order_by(OutsideRosterScan.scanned_at.desc())
+            .limit(20)
+            .all()
+        )
+        pending_outside_scans = [
+            scan
+            for scan in outside_scans
+            if not AttendanceRecord.query.filter_by(
+                session_id=scan.session_id, student_id=scan.student_id
+            ).first()
+        ]
+        return render_template(
+            "dashboard.html",
+            classes=classes,
+            pending_outside_scans=pending_outside_scans,
+        )
 
     memberships = (
         ClassStudent.query.filter_by(student_id=current_user.id)
@@ -889,7 +908,7 @@ def check_attendance():
             ).first()
             if approved_record:
                 db.session.rollback()
-                return redirect(url_for("attendance_success", record_id=approved_record.id))
+                return notify("Bạn đã điểm danh thành công.", endpoint="scan")
             # Mỗi sinh viên chỉ tạo một cảnh báo trong một phiên để không làm
             # giảng viên nhận nhiều thông báo khi người dùng quét lại QR.
             existing_alert = OutsideRosterScan.query.filter_by(
@@ -903,10 +922,11 @@ def check_attendance():
                 db.session.add(existing_alert)
                 db.session.commit()
             else:
-                alert_id = existing_alert.id
                 db.session.rollback()
-                return redirect(url_for("attendance_pending", scan_id=alert_id))
-            return redirect(url_for("attendance_pending", scan_id=existing_alert.id))
+            return notify(
+                "Bạn đã gửi điểm danh thành công. Chờ giảng viên xác nhận.",
+                endpoint="scan",
+            )
         if AttendanceRecord.query.filter_by(
             session_id=attendance_session.id, student_id=current_user.id
         ).first():
@@ -922,12 +942,15 @@ def check_attendance():
             session_id=qr_data["data"]["session_id"], student_id=current_user.id
         ).first()
         if pending_scan:
-            return redirect(url_for("attendance_pending", scan_id=pending_scan.id))
+            return notify(
+                "Bạn đã gửi điểm danh thành công. Chờ giảng viên xác nhận.",
+                endpoint="scan",
+            )
         return notify("Bạn đã điểm danh trong phiên này.", "info", "scan")
     except Exception:
         db.session.rollback()
         raise
-    return redirect(url_for("attendance_success", record_id=record.id))
+    return notify("Bạn đã điểm danh thành công.", endpoint="scan")
 
 
 @app.get("/attendance/success/<int:record_id>")
@@ -938,43 +961,6 @@ def attendance_success(record_id: int):
         abort(403)
     record = AttendanceRecord.query.filter_by(id=record_id, student_id=current_user.id).first_or_404()
     return render_template("attendance_success.html", record=record)
-
-
-@app.get("/attendance/pending/<int:scan_id>")
-@login_required
-def attendance_pending(scan_id: int):
-    """Thông báo lớn cho sinh viên đang chờ giảng viên duyệt lượt quét."""
-    if current_user.role != "student":
-        abort(403)
-    scan = OutsideRosterScan.query.filter_by(
-        id=scan_id, student_id=current_user.id
-    ).first_or_404()
-    record = AttendanceRecord.query.filter_by(
-        session_id=scan.session_id, student_id=current_user.id
-    ).first()
-    return render_template("attendance_pending.html", scan=scan, record=record)
-
-
-@app.get("/attendance/pending/<int:scan_id>/status")
-@login_required
-def attendance_pending_status(scan_id: int):
-    """Trả trạng thái để thông báo chờ tự cập nhật sau khi giảng viên duyệt."""
-    if current_user.role != "student":
-        abort(403)
-    scan = OutsideRosterScan.query.filter_by(
-        id=scan_id, student_id=current_user.id
-    ).first_or_404()
-    record = AttendanceRecord.query.filter_by(
-        session_id=scan.session_id, student_id=current_user.id
-    ).first()
-    if record:
-        return jsonify(
-            {
-                "status": "approved",
-                "success_url": url_for("attendance_success", record_id=record.id),
-            }
-        )
-    return jsonify({"status": "pending"})
 
 
 @app.get("/history")

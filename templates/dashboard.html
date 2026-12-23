@@ -11,6 +11,12 @@
       </div>
       <div class="hero-visual" aria-hidden="true"><div class="scan-grid">{% for i in range(25) %}<i></i>{% endfor %}</div></div>
     </section>
+    {% if pending_outside_scans %}
+      <section class="teacher-outside-alert" role="status">
+        <div><p class="eyebrow">CẢNH BÁO ĐIỂM DANH</p><h2>Có sinh viên ngoài danh sách quét QR ({{ pending_outside_scans|length }})</h2></div>
+        <div class="teacher-alert-list">{% for scan in pending_outside_scans %}<p><strong>{{ scan.student.student_code or scan.student.username }} · {{ scan.student.full_name }}</strong><span>{{ scan.attendance_session.classroom.class_code }} · {{ scan.scanned_at|vn_datetime }}</span><a href="{{ url_for('session_detail', session_id=scan.session_id) }}">Xử lý →</a></p>{% endfor %}</div>
+      </section>
+    {% endif %}
     <div class="stat-strip">
       <div class="stat-chip"><b>{{ classes|length }}</b><span>Lớp đang quản lý</span></div>
       <div class="stat-chip"><b>QR</b><span>Phiên có thời hạn</span></div>

@@ -80,9 +80,7 @@ class AttendanceAppTests(unittest.TestCase):
     def test_valid_qr_then_duplicate_is_rejected(self):
         self.login("svtest", "student-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
-        self.assertIn("Sinh viên", response.get_data(as_text=True))
-        self.assertIn("TEST01 · Lớp kiểm thử", response.get_data(as_text=True))
+        self.assertIn("Bạn đã điểm danh thành công", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 1)
 
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
@@ -119,23 +117,23 @@ class AttendanceAppTests(unittest.TestCase):
         db.session.commit()
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Đang chờ giảng viên xác nhận", response.get_data(as_text=True))
-        self.assertIn("Đóng thông báo", response.get_data(as_text=True))
+        self.assertIn("Bạn đã gửi điểm danh thành công", response.get_data(as_text=True))
         self.assertEqual(AttendanceRecord.query.count(), 0)
         self.assertEqual(OutsideRosterScan.query.count(), 1)
         alert = OutsideRosterScan.query.one()
-        status = self.client.get(f"/attendance/pending/{alert.id}/status")
-        self.assertEqual(status.get_json()["status"], "pending")
         history = self.client.get("/history")
         self.assertIn("Chờ giảng viên xác nhận", history.get_data(as_text=True))
 
         # Quét lại không tạo thêm thông báo trùng cho cùng một phiên.
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Đang chờ giảng viên xác nhận", response.get_data(as_text=True))
+        self.assertIn("Bạn đã gửi điểm danh thành công", response.get_data(as_text=True))
         self.assertEqual(OutsideRosterScan.query.count(), 1)
 
         self.client.post("/logout")
         self.login("gvtest", "teacher-password")
+        dashboard = self.client.get("/dashboard")
+        self.assertIn("Có sinh viên ngoài danh sách quét QR", dashboard.get_data(as_text=True))
+        self.assertIn("svother", dashboard.get_data(as_text=True))
         response = self.client.get(f"/sessions/{self.session_id}")
         page = response.get_data(as_text=True)
         self.assertIn("Lượt quét ngoài danh sách (1)", page)
@@ -158,13 +156,11 @@ class AttendanceAppTests(unittest.TestCase):
         # Sau khi giảng viên đồng ý, sinh viên quét lại sẽ nhận màn hình thành công.
         self.client.post("/logout")
         self.login("svother", "other-password")
-        status = self.client.get(f"/attendance/pending/{alert.id}/status")
-        self.assertEqual(status.get_json()["status"], "approved")
         history = self.client.get("/history")
         self.assertIn("Giảng viên đã xác nhận điểm danh cho bạn", history.get_data(as_text=True))
         self.assertIn("Có mặt (GV xác nhận)", history.get_data(as_text=True))
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+        self.assertIn("Bạn đã điểm danh thành công", response.get_data(as_text=True))
 
     def test_student_added_to_class_is_synced_to_open_session_and_can_be_renamed(self):
         self.login("gvtest", "teacher-password")
@@ -195,7 +191,7 @@ class AttendanceAppTests(unittest.TestCase):
         self.client.post("/logout")
         self.login("svother", "other-password")
         response = self.client.post("/attendance/check", data={"qr": self.qr_payload()}, follow_redirects=True)
-        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+        self.assertIn("Bạn đã điểm danh thành công", response.get_data(as_text=True))
 
     def test_teacher_can_export_results(self):
         db.session.add(AttendanceRecord(session_id=self.session_id, student_id=self.student_id))
@@ -357,7 +353,7 @@ class AttendanceAppTests(unittest.TestCase):
             data={"qr": json.dumps(create_qr_data(created))},
             follow_redirects=True,
         )
-        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+        self.assertIn("Bạn đã điểm danh thành công", response.get_data(as_text=True))
 
     def test_dynamic_qr_expires_independently_of_session(self):
         self.login("gvtest", "teacher-password")
@@ -379,7 +375,7 @@ class AttendanceAppTests(unittest.TestCase):
         self.client.post("/logout")
         self.login("svtest", "student-password")
         response = self.client.post("/attendance/check", data={"qr": dynamic_payload}, follow_redirects=True)
-        self.assertIn("Điểm danh thành công", response.get_data(as_text=True))
+        self.assertIn("Bạn đã điểm danh thành công", response.get_data(as_text=True))
 
         policy.nonce_expires_at = utc_now() - timedelta(seconds=1)
         db.session.commit()
